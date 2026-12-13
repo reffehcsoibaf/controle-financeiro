@@ -4,6 +4,28 @@ Todas as mudanças relevantes do app ficam registradas aqui, da mais recente par
 O número de versão aparece no rodapé do próprio app, então é sempre possível conferir qual versão
 está publicada e comparar com o que está descrito aqui.
 
+## v1.21.0 — 12/12/2026
+
+- **Item dentro de item (grupos).** Um lançamento com vários itens agora pode ter **grupos**: um item
+  que contém outros itens, e até grupos dentro de grupos. No formulário há os botões "Adicionar Grupo"
+  e, dentro de cada grupo, "Adicionar item neste grupo" e "Adicionar grupo dentro". O grupo mostra o
+  subtotal dos itens dele; remover um grupo remove também o que está dentro.
+- **Importar Lançamentos preserva a estrutura.** Ao importar um lançamento que já é composto (por
+  exemplo, uma compra de mercado com vários itens) dentro de outro (por exemplo, a quitação da fatura
+  do cartão), ele entra como um grupo com os itens dentro, em vez de ficar tudo misturado numa lista só.
+  A data da compra de origem continua guardada em cada item.
+- **Na lista de lançamentos** os itens aparecem recuados por nível, numerados por caminho (Item 2.1 é
+  o primeiro item do grupo 2), e cada grupo mostra o subtotal. A contagem "N itens" conta só os itens
+  com valor.
+- **Planilha (XLSX).** A exportação grava "Grupo 2" e "Item 2.1" na coluna Tipo, e a importação
+  reconstrói a árvore. Planilhas antigas continuam funcionando.
+- **Importar Lançamentos decide o tipo pelo saldo.** Os itens importados entram com o sinal da direção
+  do dinheiro (entrada +, saída −) e o lançamento passa a ser Saída se saiu mais do que entrou, ou
+  Entrada se entrou mais; em empate, mantém o tipo atual. Saída continua saída e o valor final é o saldo.
+- **Os totais não mudam.** O grupo vale 0 no banco; quem tem valor são os itens dentro dele. A soma de
+  todas as linhas continua sendo o total do lançamento, então saldo, limite do cartão e os apps Android
+  e Windows seguem corretos. Banco: nova coluna `item_pai_id` em `financeiro_itens_lancamento`.
+
 ## v1.20.3 — 16/11/2026
 
 - **Link para baixar o app Android.** A tela de login e o cabeçalho do app agora têm um link que baixa

@@ -306,6 +306,8 @@ input.negativo{color:var(--red);}
   position:relative;
 }
 .item-row:focus-within{border-color:var(--accent);}
+.item-row.item-grupo{border-left:4px solid var(--teal);}
+.item-row.item-grupo input[readonly]{opacity:.85;}
 .item-numero{
   position:absolute;top:8px;left:10px;
   font-size:10px;font-weight:700;color:var(--text3);
@@ -962,6 +964,11 @@ select option{background:#1e2436;}
                     aria-label="Adicionar novo item ao lançamento com valor, categoria e descrição próprios">
               <span aria-hidden="true">＋</span> Adicionar Item
             </button>
+            <button type="button" class="btn btn-teal" id="btn-add-grupo"
+                    onclick="adicionarItem(null,{grupo:true})"
+                    aria-label="Adicionar um grupo de itens, para colocar vários itens dentro de um mesmo item do lançamento">
+              <span aria-hidden="true">＋</span> Adicionar Grupo
+            </button>
             <button type="button" class="btn btn-secondary" id="btn-importar-lancamentos"
                     onclick="abrirModalImportarLancamentos()"
                     aria-label="Importar lançamentos já existentes como itens deste novo lançamento — útil para consolidar várias dívidas num único pagamento">
@@ -1541,7 +1548,7 @@ select option{background:#1e2436;}
 
 <!-- ══ RODAPÉ: VERSÃO DO APP ══ -->
 <footer class="app-footer">
-  Controle Financeiro · v1.20.3 · 16/11/2026
+  Controle Financeiro · v1.21.0 · 12/12/2026
 </footer>
 
 </div><!-- /app-principal -->
@@ -2095,6 +2102,103 @@ function iniciarRelogio() {
 }
 
 // ═══════════════════════════════════════════════════
+//  ITENS EM ÁRVORE (item dentro de item)
+//  Em memória, os itens de um lançamento ficam numa lista PLANA em pré-ordem,
+//  cada um com `nivel` (0 = raiz) e `grupo` (true = tem itens dentro). Um grupo
+//  vale 0 no banco e guarda só o nome/data; quem tem valor são as folhas. Assim
+//  a soma de todas as linhas continua sendo o total do lançamento, e qualquer
+//  código que some os itens segue certo. No banco o vínculo é item_pai_id.
+// ═══════════════════════════════════════════════════
+function contarFolhasItens(itens) {
+  return (itens || []).filter(i => !i.grupo).length;
+}
+
+// Sub-total de um grupo: soma das folhas logo abaixo dele na lista plana
+function subtotalGrupoItens(itens, idx) {
+  const nivel = itens[idx].nivel || 0;
+  let soma = 0;
+  for(let j = idx + 1; j < itens.length && (itens[j].nivel || 0) > nivel; j++) {
+    if(!itens[j].grupo) soma += parseFloat(itens[j].valor) || 0;
+  }
+  return Math.round(soma * 100) / 100;
+}
+
+// Numeração por caminho: "1", "2", "2.1", "2.2"...
+function rotulosCaminhoItens(itens) {
+  const cont = [];
+  return (itens || []).map(it => {
+    const n = it.nivel || 0;
+    cont.length = n + 1;
+    cont[n] = (cont[n] || 0) + 1;
+    return cont.slice(0, n + 1).join('.');
+  });
+}
+
+// Linhas do banco -> lista plana em pré-ordem com nivel/grupo
+function montarItensEmArvore(rows) {
+  const porPai = new Map();
+  rows.forEach(r => {
+    const k = r.item_pai_id || 0;
+    if(!porPai.has(k)) porPai.set(k, []);
+    porPai.get(k).push(r);
+  });
+  const saida = [];
+  const visitar = (paiId, nivel) => {
+    (porPai.get(paiId) || []).sort((a,b) => ((a.ordem||0) - (b.ordem||0)) || (a.id - b.id)).forEach(r => {
+      const temFilhos = (porPai.get(r.id) || []).length > 0;
+      saida.push({
+        valor:        parseFloat(r.valor) || 0,
+        categoria:    r.categoria || '',
+        descricao:    r.descricao || '',
+        dataOriginal: r.data_original || '',
+        nivel,
+        grupo:        temFilhos
+      });
+      visitar(r.id, nivel + 1);
+    });
+  };
+  visitar(0, 0);
+  return saida;
+}
+
+// Grava a lista plana (pré-ordem) de itens de um lançamento, nível por nível,
+// para já ter o id do pai ao gravar os filhos.
+async function gravarItensLancamento(lancamentoId, userId, lista) {
+  if(!lista || !lista.length) return { error: null };
+  let nivelAnt = -1;
+  const niveis = lista.map(it => {
+    const n = Math.min(Math.max(0, parseInt(it.nivel) || 0), nivelAnt + 1);
+    nivelAnt = n;
+    return n;
+  });
+  const paiDe = [], pilha = [];
+  niveis.forEach((n, i) => { paiDe[i] = n > 0 ? pilha[n-1] : null; pilha[n] = i; });
+  const idsGravados = new Array(lista.length);
+  const maxNivel = Math.max(...niveis);
+  for(let n = 0; n <= maxNivel; n++) {
+    const indices = [];
+    niveis.forEach((x, i) => { if(x === n) indices.push(i); });
+    const linhas = indices.map(i => {
+      const it = lista[i];
+      return {
+        lancamento_id: lancamentoId,
+        user_id:       userId,
+        valor:         it.grupo ? 0 : (parseFloat(it.valor) || 0),
+        categoria:     it.grupo ? null : (it.categoria || null),
+        descricao:     it.descricao || null,
+        data_original: it.dataOriginal || it.data_original || null,
+        ordem:         i,
+        item_pai_id:   paiDe[i] === null ? null : idsGravados[paiDe[i]]
+      };
+    });
+    const { data, error } = await sb.from('financeiro_itens_lancamento').insert(linhas).select('id,ordem');
+    if(error) return { error };
+    data.forEach(r => { idsGravados[r.ordem] = r.id; });
+  }
+  return { error: null };
+}
+
+// ═══════════════════════════════════════════════════
 //  DEDUPLICAÇÃO DE LANÇAMENTOS
 //  Gera uma "assinatura" estável a partir dos campos que
 //  identificam um lançamento, para detectar duplicatas
@@ -2129,7 +2233,7 @@ function assinaturaLancamento(l) {
 
   // Assinatura dos itens (preservados fielmente na exportação/importação)
   const itens = (l.itens || []).map(i =>
-    [Number(i.valor||0).toFixed(2), (i.categoria||'').trim().toLowerCase(), (i.descricao||'').trim().toLowerCase()].join('|')
+    [Number(i.valor||0).toFixed(2), (i.categoria||'').trim().toLowerCase(), (i.descricao||'').trim().toLowerCase(), (i.nivel||0)].join('|')
   ).sort().join(';');
 
   // Assinatura do pagamento dividido (banco/forma reais ficam aqui, não no base,
@@ -2313,15 +2417,7 @@ async function migrarDadosLocais() {
 
       // Itens do lançamento, se houver
       if(l.itens && l.itens.length > 0) {
-        const itensParaInserir = l.itens.map((item, idx) => ({
-          lancamento_id: lancInserido.id,
-          user_id:       usuarioAtual.id,
-          valor:         item.valor || 0,
-          categoria:     item.categoria || null,
-          descricao:     item.descricao || null,
-          ordem:         idx
-        }));
-        await sb.from('financeiro_itens_lancamento').insert(itensParaInserir);
+        await gravarItensLancamento(lancInserido.id, usuarioAtual.id, l.itens);
       }
       sucesso++;
     } catch(e) {
@@ -2428,15 +2524,14 @@ async function carregarLancamentosSupabase() {
   const { data: pagamentosRows, error: e3 } = await selecionarTudo('financeiro_pagamentos_lancamento', 'ordem');
   if(e3) { mostrarToast('Erro ao carregar pagamentos divididos: ' + e3.message, true); }
 
-  const itensPorLancamento = {};
+  const itensRowsPorLancamento = {};
   (itensRows || []).forEach(item => {
-    if(!itensPorLancamento[item.lancamento_id]) itensPorLancamento[item.lancamento_id] = [];
-    itensPorLancamento[item.lancamento_id].push({
-      valor:        parseFloat(item.valor) || 0,
-      categoria:    item.categoria || '',
-      descricao:    item.descricao || '',
-      dataOriginal: item.data_original || ''
-    });
+    if(!itensRowsPorLancamento[item.lancamento_id]) itensRowsPorLancamento[item.lancamento_id] = [];
+    itensRowsPorLancamento[item.lancamento_id].push(item);
+  });
+  const itensPorLancamento = {};
+  Object.keys(itensRowsPorLancamento).forEach(k => {
+    itensPorLancamento[k] = montarItensEmArvore(itensRowsPorLancamento[k]);
   });
 
   const pagamentosPorLancamento = {};
@@ -3940,18 +4035,42 @@ function buildCategoriaOptions() {
     '<option value="'+VALOR_OUTRO+'">'+ROTULO_OPCAO_OUTRO+'</option>';
 }
 
-function adicionarItem(dados) {
-  // dados = { id, valor, categoria, descricao, dataOriginal } (usado ao editar/carregar/importar)
+// Adiciona um item (ou grupo) ao formulário.
+//  dados  = { id, valor, categoria, descricao, dataOriginal, nivel, grupo } (editar/carregar/importar:
+//           o item já está em itensFormulario e vai para o fim da lista na tela)
+//  opcoes = { grupo:true } cria um grupo novo no fim; { dentroDe:id } cria um item dentro do grupo.
+function adicionarItem(dados, opcoes) {
+  opcoes = opcoes || {};
   const id  = dados ? dados.id : proximoItemId++;
-  if(!dados) itensFormulario.push({id, valor:'', categoria:'', descricao:'', dataOriginal:''});
-
-  const idx    = itensFormulario.length; // posição para rótulo
+  let itemRef = dados;
+  let posicao = itensFormulario.length - 1;
+  if(!dados) {
+    let nivel = 0;
+    posicao = itensFormulario.length;
+    if(opcoes.dentroDe !== undefined) {
+      const iPai = itensFormulario.findIndex(i => i.id === opcoes.dentroDe);
+      if(iPai !== -1) {
+        nivel = (itensFormulario[iPai].nivel || 0) + 1;
+        posicao = iPai + 1;
+        while(posicao < itensFormulario.length && (itensFormulario[posicao].nivel || 0) > (itensFormulario[iPai].nivel || 0)) posicao++;
+      }
+    }
+    itemRef = {id, valor: opcoes.grupo ? 0 : '', categoria:'', descricao:'', dataOriginal:'', nivel, grupo: !!opcoes.grupo};
+    itensFormulario.splice(posicao, 0, itemRef);
+  } else {
+    posicao = itensFormulario.findIndex(i => i.id === dados.id);
+  }
+  const ehGrupo = !!itemRef.grupo;
+  const nivelItem = itemRef.nivel || 0;
+  const idx = rotulosCaminhoItens(itensFormulario)[posicao]; // posição para rótulo: "1", "2.1"...
   const itemEl = document.createElement('div');
-  itemEl.className = 'item-row';
+  itemEl.className = 'item-row' + (ehGrupo ? ' item-grupo' : '');
   itemEl.setAttribute('role','listitem');
+  itemEl.setAttribute('aria-level', String(nivelItem + 1));
   itemEl.id = 'item-row-'+id;
+  if(nivelItem > 0) itemEl.style.marginLeft = (nivelItem * 20) + 'px';
   itemEl.innerHTML =
-    '<span class="item-numero" aria-hidden="true">Item '+idx+'</span>' +
+    '<span class="item-numero" aria-hidden="true">'+(ehGrupo?'Grupo ':'Item ')+idx+'</span>' +
     (dados && dados.dataOriginal ?
       '<span class="nota-valor" style="grid-column:1 / -1;margin-top:14px;">'+
         '<span aria-hidden="true">📅</span> Este item veio de um lançamento originalmente datado de <span>'+fmtData(dados.dataOriginal)+'</span>'+
@@ -3960,14 +4079,18 @@ function adicionarItem(dados) {
 
     // Valor do item
     '<div class="form-group">' +
-      '<label for="item-val-'+id+'">Valor do item '+idx+'</label>' +
-      '<input type="number" id="item-val-'+id+'" step="0.01"' +
+      (ehGrupo
+        ? '<label for="item-val-'+id+'">Subtotal do grupo '+idx+'</label>' +
+          '<input type="text" id="item-val-'+id+'" readonly aria-describedby="itens-total-badge" value="" tabindex="0">'
+        : '<label for="item-val-'+id+'">Valor do item '+idx+'</label>' +
+          '<input type="number" id="item-val-'+id+'" step="0.01"' +
              ' aria-describedby="itens-total-badge"' +
              ' value="'+(dados&&dados.valor!==''?dados.valor:'')+'"' +
-             ' oninput="onItemValorInput('+id+', this)" autocomplete="off">' +
+             ' oninput="onItemValorInput('+id+', this)" autocomplete="off">') +
     '</div>' +
 
-    // Categoria do item
+    // Categoria do item (grupo não tem categoria: cada item dentro dele tem a sua)
+    (ehGrupo ? '' :
     '<div class="form-group">' +
       '<label for="item-cat-'+id+'">Categoria <span class="sr-only">(item '+idx+')</span></label>' +
       '<div class="select-wrapper">' +
@@ -3984,13 +4107,13 @@ function adicionarItem(dados) {
              ' placeholder="Digite a categoria (não será salva na lista)"' +
              ' aria-label="Texto livre para a categoria do item '+idx+' — não será salvo na lista de opções"' +
              ' oninput="onItemCatOutroInput('+id+', this)" autocomplete="off">' +
-    '</div>' +
+    '</div>') +
 
     // Descrição do item
     '<div class="form-group">' +
-      '<label for="item-desc-'+id+'">Descrição <span class="sr-only">(item '+idx+')</span></label>' +
+      '<label for="item-desc-'+id+'">'+(ehGrupo?'Nome do grupo':'Descrição')+' <span class="sr-only">('+(ehGrupo?'grupo ':'item ')+idx+')</span></label>' +
       '<input type="text" id="item-desc-'+id+'"' +
-             ' placeholder="Descreva este item..."' +
+             ' placeholder="'+(ehGrupo?'Ex.: Supermercado, compra de 09/11':'Descreva este item...')+'"' +
              ' value="'+(dados&&dados.descricao?dados.descricao.replace(/"/g,'&quot;'):'')+'"' +
              ' oninput="onItemDescInput('+id+', this)" autocomplete="off">' +
     '</div>' +
@@ -3998,12 +4121,28 @@ function adicionarItem(dados) {
     // Botão remover (sempre presente)
     '<button type="button" class="btn-remover-item" id="btn-rem-item-'+id+'"' +
             ' onclick="removerItem('+id+')"' +
-            ' aria-label="Remover item '+idx+' do lançamento">✕</button>';
+            ' aria-label="Remover '+(ehGrupo?'grupo '+idx+' e todos os itens dentro dele':'item '+idx)+' do lançamento">✕</button>' +
+    (ehGrupo
+      ? '<div style="grid-column:1 / -1;"><button type="button" class="btn btn-teal" id="btn-add-subitem-'+id+'"' +
+          ' onclick="adicionarItem(null,{dentroDe:'+id+'})"' +
+          ' aria-label="Adicionar item dentro do grupo '+idx+'"><span aria-hidden="true">＋</span> Adicionar item neste grupo</button> ' +
+        '<button type="button" class="btn btn-secondary" id="btn-add-subgrupo-'+id+'"' +
+          ' onclick="adicionarItem(null,{dentroDe:'+id+',grupo:true})"' +
+          ' aria-label="Adicionar grupo dentro do grupo '+idx+'"><span aria-hidden="true">＋</span> Adicionar grupo dentro</button></div>'
+      : '');
 
-  if(dados && dados.valor!=='' && parseFloat(dados.valor)<0)
+  if(!ehGrupo && dados && dados.valor!=='' && parseFloat(dados.valor)<0)
     itemEl.querySelector('input[type="number"]').classList.add('negativo');
 
-  document.getElementById('lista-itens').appendChild(itemEl);
+  const listaItensEl = document.getElementById('lista-itens');
+  // Itens novos criados no meio da lista entram logo depois do último item do mesmo grupo
+  if(!dados && posicao < itensFormulario.length - 1) {
+    const proxId = itensFormulario[posicao + 1].id;
+    const proxEl = document.getElementById('item-row-' + proxId);
+    if(proxEl) listaItensEl.insertBefore(itemEl, proxEl); else listaItensEl.appendChild(itemEl);
+  } else {
+    listaItensEl.appendChild(itemEl);
+  }
   document.getElementById('itens-vazio-msg').style.display = 'none';
 
   // Preenche categoria se vier de dados (com suporte a valores que não estão
@@ -4014,23 +4153,41 @@ function adicionarItem(dados) {
     definirValorSelectComOutro(sel, outroInput, dados.categoria);
   }
 
-  // Move o botão "Adicionar Item" para depois deste item-row
-  // (apenas ao adicionar manualmente; ao carregar dados o botão fica no final de tudo)
-  if(!dados) {
-    const wrapBtn = document.getElementById('wrap-btn-add-item');
-    itemEl.appendChild(wrapBtn); // move o wrapper para dentro do item-row
-  }
-
+  // Os botões "Adicionar" ficam sempre abaixo de toda a lista (os itens podem
+  // entrar no meio, dentro de um grupo, então não dá mais para andar com eles).
+  renumerarItensFormulario();
+  atualizarSubtotaisGrupos();
   atualizarTotalItens();
   atualizarNotaValor();
 
-  // Foco no campo de valor do novo item (só ao adicionar manualmente)
+  // Foco no campo do novo item (só ao adicionar manualmente)
   if(!dados) {
     requestAnimationFrame(()=>
-      document.getElementById('item-val-'+id).focus()
+      document.getElementById(ehGrupo ? 'item-desc-'+id : 'item-val-'+id).focus()
     );
-    anunciar('Item '+idx+' adicionado. Preencha valor, categoria e descrição.');
+    anunciar((ehGrupo ? 'Grupo ' : 'Item ')+idx+' adicionado'+(nivelItem>0?' dentro do grupo':'')+'. '+
+      (ehGrupo ? 'Digite o nome do grupo e use o botão para adicionar itens dentro dele.' : 'Preencha valor, categoria e descrição.'));
   }
+}
+
+// Atualiza os números "1", "2.1"... e o recuo de todos os itens do formulário
+function renumerarItensFormulario() {
+  const rotulos = rotulosCaminhoItens(itensFormulario);
+  itensFormulario.forEach((it, i) => {
+    const row = document.getElementById('item-row-' + it.id);
+    if(!row) return;
+    const num = row.querySelector('.item-numero');
+    if(num) num.textContent = (it.grupo ? 'Grupo ' : 'Item ') + rotulos[i];
+  });
+}
+
+// Mostra no campo de cada grupo a soma dos itens que estão dentro dele
+function atualizarSubtotaisGrupos() {
+  itensFormulario.forEach((it, i) => {
+    if(!it.grupo) return;
+    const campo = document.getElementById('item-val-' + it.id);
+    if(campo) campo.value = fmtValor(subtotalGrupoItens(itensFormulario, i));
+  });
 }
 
 function onItemValorInput(id, el) {
@@ -4097,7 +4254,13 @@ function onItemDescInput(id, el) {
 function removerItem(id) {
   const idx = itensFormulario.findIndex(i=>i.id===id);
   if(idx===-1) return;
-  itensFormulario.splice(idx,1);
+  // Remover um grupo leva junto tudo o que está dentro dele
+  let fim = idx + 1;
+  if(itensFormulario[idx].grupo) {
+    while(fim < itensFormulario.length && (itensFormulario[fim].nivel || 0) > (itensFormulario[idx].nivel || 0)) fim++;
+  }
+  const removidos = itensFormulario.splice(idx, fim - idx);
+  removidos.slice(1).forEach(r => { const e = document.getElementById('item-row-' + r.id); if(e) e.remove(); });
   const row = document.getElementById('item-row-'+id);
 
   // Se o botão "Adicionar Item" está dentro deste item-row,
@@ -4113,9 +4276,7 @@ function removerItem(id) {
   if(row) row.remove();
 
   // Renumera rótulos visíveis
-  document.querySelectorAll('#lista-itens .item-numero').forEach((el,i)=>{
-    el.textContent = 'Item '+(i+1);
-  });
+  renumerarItensFormulario();
 
   if(itensFormulario.length===0) {
     // Sem itens: botão volta ao seu wrapper externo (dentro de secao-itens)
@@ -4146,10 +4307,12 @@ function removerItem(id) {
   } else {
     document.getElementById('btn-add-item').focus();
   }
-  anunciar('Item removido. '+(itensFormulario.length)+' item'+(itensFormulario.length!==1?'s':'')+' no lançamento.');
+  const nFolhas = contarFolhasItens(itensFormulario);
+  anunciar((removidos.length>1?'Grupo removido com '+(removidos.length-1)+' item(ns) dentro. ':'Item removido. ')+nFolhas+' item'+(nFolhas!==1?'s':'')+' no lançamento.');
 }
 
 function atualizarTotalItens() {
+  atualizarSubtotaisGrupos();
   const total = itensFormulario.reduce((s,item) => {
     const v = parseFloat(item.valor);
     return s + (isNaN(v) ? 0 : v);
@@ -4371,7 +4534,8 @@ function onToggleImportarItem(id, checked) {
 
 function atualizarRodapeImportar() {
   const selecionados = lancamentos.filter(l => lancamentosSelecionadosImportar.has(l.id));
-  const total = selecionados.reduce((s,l) => s + Math.abs(l.valor), 0);
+  // Saldo entre entradas e saídas: é o valor que o lançamento novo vai ter
+  const total = Math.abs(selecionados.reduce((s,l) => s + l.valor, 0));
   document.getElementById('importar-rodape').textContent =
     selecionados.length + ' selecionado' + (selecionados.length!==1?'s':'') + (selecionados.length ? ' · Total: '+fmtValor(total) : '');
 }
@@ -4396,39 +4560,85 @@ function confirmarImportarLancamentos() {
     return;
   }
 
-  let totalImportado = 0, algumNegativo = false, algumPositivo = false;
-  const itensJaExistiam = itensFormulario.length > 0;
-
+  // Cada item entra com o sinal da direção do dinheiro (entrada +, saída −) e o tipo do
+  // lançamento novo segue o saldo: saiu mais do que entrou é Saída; entrou mais é Entrada;
+  // empate mantém o tipo atual. Itens na direção do saldo ficam positivos e os da direção
+  // contrária ficam negativos (desconto).
+  const fatorAntes = obterTipoValor()==='saida' ? -1 : 1;
+  const atuaisAssinados = itensFormulario.map(it => {
+    const v = parseFloat(it.valor);
+    return isNaN(v) ? null : v * fatorAntes;
+  });
+  const novos = [];
   selecionados.forEach(l => {
-    if(l.valor < 0) algumNegativo = true; else if(l.valor > 0) algumPositivo = true;
-    const fonteItens = (l.itens && l.itens.length > 0) ? l.itens : [{ valor: l.valor, categoria: l.categoria, descricao: l.descricao }];
+    const direcao = l.valor < 0 ? -1 : 1;
+    const temItens = l.itens && l.itens.length > 0;
+    const fonteItens = temItens ? l.itens : [{ valor: l.valor, categoria: l.categoria, descricao: l.descricao }];
+    // No banco os itens de uma saída ficam positivos; se a soma já bate com o total com sinal, valem como estão
+    const somaFonte = fonteItens.reduce((s,it) => s + (parseFloat(it.valor)||0), 0);
+    const jaAssinados = !temItens || Math.abs(somaFonte - l.valor) < 0.005;
+    // Lançamento que já é composto (tem itens) entra como um GRUPO com os itens dele dentro,
+    // preservando a estrutura (grupos dentro de grupos continuam grupos). Lançamento simples
+    // entra como um item solto.
+    const nivelBase = temItens ? 1 : 0;
+    if(temItens) {
+      novos.push({
+        assinado: 0,
+        item: {
+          id: proximoItemId++,
+          valor: 0,
+          categoria: '',
+          descricao: [l.estabelecimento, l.descricao].filter(Boolean).join(' — ') || '(lançamento composto)',
+          dataOriginal: l.dataOrigem || '',
+          origemLancamentoId: l.id,
+          nivel: 0,
+          grupo: true
+        }
+      });
+    }
     fonteItens.forEach(it => {
-      const novoItem = {
-        id: proximoItemId++,
-        valor: Math.abs(parseFloat(it.valor) || 0),
-        categoria: it.categoria || '',
-        descricao: it.descricao || '(sem descrição)',
-        dataOriginal: l.dataOrigem || '',
-        origemLancamentoId: l.id
-      };
-      itensFormulario.push(novoItem);
-      adicionarItem(novoItem);
-      totalImportado += novoItem.valor;
+      const v = it.grupo ? 0 : (parseFloat(it.valor) || 0);
+      novos.push({
+        assinado: jaAssinados ? v : v * direcao,
+        item: {
+          id: proximoItemId++,
+          categoria: it.grupo ? '' : (it.categoria || ''),
+          descricao: it.descricao || (it.grupo ? '(grupo)' : '(sem descrição)'),
+          dataOriginal: l.dataOrigem || '',
+          origemLancamentoId: l.id,
+          nivel: nivelBase + (it.nivel || 0),
+          grupo: !!it.grupo
+        }
+      });
     });
   });
+  const arred = v => Math.round(v * 100) / 100;
+  const saldo = arred(atuaisAssinados.reduce((s,v) => s + (v||0), 0) + novos.reduce((s,n) => s + n.assinado, 0));
+  const ficaEntrada = saldo === 0 ? fatorAntes === 1 : saldo > 0;
+  const fator = ficaEntrada ? 1 : -1;
 
-  // Só decide o tipo (Entrada/Saída) automaticamente se o formulário estava vazio
-  // de itens antes desta importação — evita sobrescrever uma escolha já feita.
-  if(!itensJaExistiam) {
-    if(algumNegativo && !algumPositivo) definirTipoValor('saida');
-    else if(algumPositivo && !algumNegativo) definirTipoValor('entrada');
-  }
+  // Itens já digitados: reajusta o sinal se o tipo virou (inclusive o campo na tela)
+  itensFormulario.forEach((it, i) => {
+    if(it.grupo || atuaisAssinados[i] === null) return;
+    it.valor = arred(atuaisAssinados[i] * fator);
+    const campo = document.getElementById('item-val-'+it.id);
+    if(campo) campo.value = it.valor;
+  });
+  novos.forEach(n => {
+    n.item.valor = n.item.grupo ? 0 : arred(n.assinado * fator);
+    itensFormulario.push(n.item);
+    adicionarItem(n.item);
+  });
+  renumerarItensFormulario();
+
+  if((ficaEntrada ? 'entrada' : 'saida') !== obterTipoValor()) definirTipoValor(ficaEntrada ? 'entrada' : 'saida');
+  atualizarTotalItens();
 
   tentarPreencherCredorDevedorAoImportar(selecionados);
   atualizarNotaValor();
   fecharModalImportar();
-  anunciar(selecionados.length+' lançamento(s) importado(s) como item(ns), totalizando '+fmtValor(totalImportado)+
-    '. Eles serão excluídos como registros separados ao salvar este lançamento.');
+  anunciar(selecionados.length+' lançamento(s) importado(s) como item(ns), com saldo de '+fmtValor(Math.abs(saldo))+
+    (ficaEntrada ? ' (Entrada)' : ' (Saída)')+'. Eles serão excluídos como registros separados ao salvar este lançamento.');
 }
 
 // ═══════════════════════════════════════════════════
@@ -4898,12 +5108,27 @@ async function salvarLancamento() {
     }
   }
 
+  // Um grupo precisa ter pelo menos um item dentro; senão viraria um item de valor zero
+  for(let gi = 0; gi < itensFormulario.length; gi++) {
+    const g = itensFormulario[gi];
+    if(!g.grupo) continue;
+    const prox = itensFormulario[gi + 1];
+    if(!prox || (prox.nivel || 0) <= (g.nivel || 0)) {
+      anunciar('O grupo "' + (g.descricao || 'sem nome') + '" está vazio. Adicione um item dentro dele ou remova o grupo.', true);
+      const campoGrupo = document.getElementById('item-desc-' + g.id);
+      if(campoGrupo) campoGrupo.focus();
+      return;
+    }
+  }
+
   const itensParaSalvar = itensFormulario.length>0
     ? itensFormulario.map(i=>({
-        valor:         parseFloat(i.valor)||0,
-        categoria:     i.categoria || null,
+        valor:         i.grupo ? 0 : (parseFloat(i.valor)||0),
+        categoria:     i.grupo ? null : (i.categoria || null),
         descricao:     i.descricao || null,
-        data_original: i.dataOriginal || null
+        dataOriginal:  i.dataOriginal || null,
+        nivel:         i.nivel || 0,
+        grupo:         !!i.grupo
       }))
     : [];
   itensParaSalvarSnapshot = itensParaSalvar;
@@ -4928,10 +5153,7 @@ async function salvarLancamento() {
       // Substitui todos os itens: remove os antigos e insere os novos
       await sb.from('financeiro_itens_lancamento').delete().eq('lancamento_id', editandoId);
       if(itensParaSalvar.length > 0) {
-        const itensComFk = itensParaSalvar.map((i, idx) => ({
-          ...i, lancamento_id: editandoId, user_id: usuarioAtual.id, ordem: idx
-        }));
-        const { error: errItens } = await sb.from('financeiro_itens_lancamento').insert(itensComFk);
+        const { error: errItens } = await gravarItensLancamento(editandoId, usuarioAtual.id, itensParaSalvar);
         if(errItens) throw errItens;
       }
 
@@ -4957,10 +5179,7 @@ async function salvarLancamento() {
       idLancamentoSalvo = novo.id;
 
       if(itensParaSalvar.length > 0) {
-        const itensComFk = itensParaSalvar.map((i, idx) => ({
-          ...i, lancamento_id: novo.id, user_id: usuarioAtual.id, ordem: idx
-        }));
-        const { error: errItens } = await sb.from('financeiro_itens_lancamento').insert(itensComFk);
+        const { error: errItens } = await gravarItensLancamento(novo.id, usuarioAtual.id, itensParaSalvar);
         if(errItens) throw errItens;
       }
 
@@ -4972,7 +5191,7 @@ async function salvarLancamento() {
         if(errPag) throw errPag;
       }
 
-      anunciar('Lançamento salvo' + (itensParaSalvar.length>0 ? ' com '+itensParaSalvar.length+' item'+(itensParaSalvar.length!==1?'s':'') : '') + (pagamentosParaSalvar.length>0 ? ' e pagamento dividido em '+pagamentosParaSalvar.length+' formas' : '') + '.');
+      anunciar('Lançamento salvo' + (itensParaSalvar.length>0 ? ' com '+contarFolhasItens(itensParaSalvar)+' item'+(contarFolhasItens(itensParaSalvar)!==1?'s':'') : '') + (pagamentosParaSalvar.length>0 ? ' e pagamento dividido em '+pagamentosParaSalvar.length+' formas' : '') + '.');
 
       // Pagamento de fatura de cartão vinculado: cria um segundo lançamento de
       // entrada no cartão escolhido, com o mesmo valor, para recuperar o limite
@@ -5133,9 +5352,11 @@ function editarLancamento(id) {
   if(l.itens && l.itens.length>0) {
     definirTipoValor(l.valor < 0 ? 'saida' : 'entrada');
     l.itens.forEach(item=>{
-      itensFormulario.push({id:proximoItemId++, valor:item.valor, categoria:item.categoria, descricao:item.descricao, dataOriginal:item.dataOriginal});
+      itensFormulario.push({id:proximoItemId++, valor:item.grupo?0:item.valor, categoria:item.categoria, descricao:item.descricao, dataOriginal:item.dataOriginal, nivel:item.nivel||0, grupo:!!item.grupo});
       adicionarItem(itensFormulario[itensFormulario.length-1]);
     });
+    renumerarItensFormulario();
+    atualizarSubtotaisGrupos();
     atualizarNotaValor();
   } else {
     const valEl = document.getElementById('f-valor');
@@ -5326,7 +5547,7 @@ function renderizarTabela() {
     const temItens = l.itens && l.itens.length>0;
     const chkLabel = l.pago?'Pago — clique para marcar como pendente':'Pendente — clique para marcar como pago';
     const desc = (temItens
-      ? l.itens.map(i=>i.descricao).filter(Boolean).join(' / ') || '—'
+      ? l.itens.filter(i=>!i.grupo).map(i=>i.descricao).filter(Boolean).join(' / ') || '—'
       : l.descricao||'—').replace(/"/g,"'");
     const categorias = temItens
       ? [...new Set(l.itens.map(i=>i.categoria).filter(Boolean))].join(', ')||'—'
@@ -5350,8 +5571,8 @@ function renderizarTabela() {
             '<button type="button" class="badge badge-multi btn-expandir-itens" tabindex="-1" '+
               'onclick="toggleItensLancamento('+l.id+')" '+
               'aria-expanded="'+expandido+'" '+
-              'aria-label="'+l.itens.length+' itens — clique para '+(expandido?'retrair':'expandir')+'">'+
-              '<span class="expandir-seta" aria-hidden="true">'+(expandido?'▾':'▸')+'</span> '+l.itens.length+' itens'+
+              'aria-label="'+contarFolhasItens(l.itens)+' itens — clique para '+(expandido?'retrair':'expandir')+'">'+
+              '<span class="expandir-seta" aria-hidden="true">'+(expandido?'▾':'▸')+'</span> '+contarFolhasItens(l.itens)+' itens'+
             '</button>'
             :'')+
           (docVinculado?'<span class="badge" style="background:rgba(79,124,255,.15);color:var(--accent);margin-left:4px;" aria-hidden="true" title="Documento vinculado">📎</span>':'')+
@@ -5388,18 +5609,24 @@ function renderizarTabela() {
 
     // Sub-linhas de itens — só aparecem quando o lançamento está expandido
     if(temItens && expandido) {
+      const rotulosItens = rotulosCaminhoItens(l.itens);
       l.itens.forEach((item,idx)=>{
-        const ivNeg=item.valor<0;
-        const rotuloItem = 'Item '+(idx+1)+' de '+l.itens.length+(item.dataOriginal?', originalmente de '+fmtData(item.dataOriginal):'');
+        const nivel = item.nivel || 0;
+        const valorExibido = item.grupo ? subtotalGrupoItens(l.itens, idx) : item.valor;
+        const ivNeg = valorExibido<0;
+        const tipoItem = item.grupo ? 'Grupo' : 'Item';
+        const rotuloItem = tipoItem+' '+rotulosItens[idx]+(nivel>0?' (dentro de outro grupo)':'')+
+          (item.grupo?', subtotal '+fmtValor(valorExibido):'')+
+          (item.dataOriginal?', originalmente de '+fmtData(item.dataOriginal):'');
         linhas.push(
-          '<tr class="sub-row" data-lancamento-pai="'+l.id+'" aria-label="'+escaparHTML(rotuloItem)+'">'+
+          '<tr class="sub-row'+(item.grupo?' sub-row-grupo':'')+'" data-lancamento-pai="'+l.id+'" aria-label="'+escaparHTML(rotuloItem)+'">'+
           '<td></td>'+
-          '<td style="color:var(--text3);font-style:italic;">Item '+(idx+1)+'</td>'+
+          '<td style="color:var(--text3);font-style:italic;padding-left:'+(10+nivel*14)+'px;'+(item.grupo?'font-weight:600;':'')+'">'+tipoItem+' '+rotulosItens[idx]+'</td>'+
           '<td colspan="2" style="color:var(--text3);font-size:11px;">'+(item.dataOriginal?fmtData(item.dataOriginal):'')+'</td>'+
-          '<td class="valor-cell '+(ivNeg?'valor-neg':'valor-pos')+'" style="font-size:11px;">'+fmtValor(item.valor)+'</td>'+
+          '<td class="valor-cell '+(ivNeg?'valor-neg':'valor-pos')+'" style="font-size:11px;'+(item.grupo?'font-weight:600;':'')+'">'+fmtValor(valorExibido)+'</td>'+
           '<td colspan="4"></td>'+
-          '<td style="max-width:200px;white-space:normal;word-break:break-word;">'+(item.descricao||'—')+'</td>'+
-          '<td>'+(item.categoria||'—')+'</td>'+
+          '<td style="max-width:200px;white-space:normal;word-break:break-word;'+(item.grupo?'font-weight:600;':'')+'">'+(item.descricao||'—')+'</td>'+
+          '<td>'+(item.grupo?'':(item.categoria||'—'))+'</td>'+
           '<td colspan="3"></td>'+
           '</tr>'
         );
@@ -5872,21 +6099,24 @@ function exportarPlanilha(){
           'Data Origem':fmtData(l.dataOrigem),'Data Vencimento':fmtData(l.dataVencimento),
           'Valor (R$)':l.valor,'Banco / Cartão':temPagamentos?'(dividido)':(l.banco||''),
           'Estabelecimento':l.estabelecimento||'','Forma de Pagamento':temPagamentos?'(dividido)':(l.forma||''),
-          'Parcela':l.parcela||'À vista','Descrição':temItens?'(lançamento com '+l.itens.length+' itens)':(l.descricao||''),
+          'Parcela':l.parcela||'À vista','Descrição':temItens?'(lançamento com '+contarFolhasItens(l.itens)+' itens)':(l.descricao||''),
           'Categoria':temItens?'(múltiplas)':(l.categoria||''),'Credor':l.credor||'','Devedor':l.devedor||'',
           'Status':l.pago?'Pago':'Pendente','Tipo':'Principal'
         });
         // Sub-linhas de itens — a Data Origem do item só é preenchida quando ele
         // veio de um lançamento importado e consolidado aqui (ver "Importar
         // Lançamentos"); itens criados manualmente não têm data própria.
+        // Numeração por caminho ("Item 2.1" = primeiro item dentro do 2º item) guarda a
+        // estrutura de grupos; "Grupo N" é um item que contém outros (valor 0, só o nome).
+        const rotulosItens = rotulosCaminhoItens(l.itens||[]);
         (l.itens||[]).forEach((item,idx)=>{
           dados.push({
             'Data Origem':item.dataOriginal?fmtData(item.dataOriginal):'','Data Vencimento':'',
-            'Valor (R$)':item.valor,'Banco / Cartão':'',
+            'Valor (R$)':item.grupo?0:item.valor,'Banco / Cartão':'',
             'Estabelecimento':'','Forma de Pagamento':'',
             'Parcela':'','Descrição':item.descricao||'',
             'Categoria':item.categoria||'','Credor':'','Devedor':'',
-            'Status':'','Tipo':'Item '+(idx+1)
+            'Status':'','Tipo':(item.grupo?'Grupo ':'Item ')+rotulosItens[idx]
           });
         });
         // Sub-linhas de pagamento dividido
@@ -5966,14 +6196,20 @@ function lerArquivoXLSX(event){
 
     rows.forEach(row=>{
       const tipo=String(row['Tipo']||'').trim();
-      if(tipo.startsWith('Item ')){
+      if(tipo.startsWith('Item ') || tipo.startsWith('Grupo ')){
         if(lancAtual){
           const catItem = row['Categoria']||'';
+          const ehGrupoLinha = tipo.startsWith('Grupo ');
+          // "Item 2.1" -> nível 1 (dentro do item 2); "Item 3" -> nível 0
+          const caminho = tipo.replace(/^(Item|Grupo)\s+/, '').trim();
+          const nivelLinha = Math.max(0, caminho.split('.').length - 1);
           lancAtual.itens.push({
-            valor:        parseFloat(String(row['Valor (R$)']||'0').replace(',','.'))||0,
+            valor:        ehGrupoLinha ? 0 : (parseFloat(String(row['Valor (R$)']||'0').replace(',','.'))||0),
             categoria:    catItem,
             descricao:    row['Descrição']||'',
-            data_original: parseDateBR(row['Data Origem']||'') || null
+            data_original: parseDateBR(row['Data Origem']||'') || null,
+            nivel:        nivelLinha,
+            grupo:        ehGrupoLinha
           });
           if(catItem) opcoesParaColetar.categoria.add(catItem);
         }
@@ -6081,16 +6317,7 @@ function lerArquivoXLSX(event){
         if(errLanc) { falhas++; continue; }
 
         if(l.itens.length > 0) {
-          const itensComFk = l.itens.map((item, idx) => ({
-            lancamento_id: lancInserido.id,
-            user_id:       usuarioAtual.id,
-            valor:         item.valor,
-            categoria:     item.categoria || null,
-            descricao:     item.descricao || null,
-            data_original: item.data_original || null,
-            ordem:         idx
-          }));
-          await sb.from('financeiro_itens_lancamento').insert(itensComFk);
+          await gravarItensLancamento(lancInserido.id, usuarioAtual.id, l.itens);
         }
         if(l.pagamentos.length > 0) {
           const pagamentosComFk = l.pagamentos.map((p, idx) => ({

@@ -156,11 +156,31 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(
 
     <div style="display:flex;flex-direction:column;gap:20px;">
 
+      <!-- ══ v1.21.0 ══ -->
+      <section class="versao-bloco atual" aria-labelledby="v1-21-0">
+        <div class="versao-cabecalho">
+          <span class="versao-numero" id="v1-21-0"><span aria-hidden="true">🏷️</span> v1.21.0</span>
+          <span class="versao-badge">Versão Atual</span>
+          <span class="versao-data">12/12/2026</span>
+        </div>
+
+        <div class="versao-secao">
+          <h3><span aria-hidden="true">🗂️</span> Item dentro de item (grupos)</h3>
+          <ul>
+            <li>Um lançamento com vários itens agora pode ter grupos: um item que contém outros itens, e até grupos dentro de grupos. No formulário há os botões "Adicionar Grupo" e, dentro de cada grupo, "Adicionar item neste grupo" e "Adicionar grupo dentro".</li>
+            <li>Ao importar um lançamento que já é composto (como uma compra de mercado) dentro de outro (como a quitação da fatura do cartão), ele entra como um grupo com os itens dentro, e a data da compra de origem continua guardada.</li>
+            <li>Na lista, os itens aparecem recuados por nível, numerados por caminho (Item 2.1) e cada grupo mostra o subtotal.</li>
+            <li>A planilha exporta e importa a estrutura ("Grupo 2", "Item 2.1"); planilhas antigas continuam funcionando.</li>
+            <li>Importar Lançamentos decide o tipo pelo saldo: saiu mais do que entrou vira Saída, entrou mais vira Entrada, e em empate mantém o tipo atual.</li>
+            <li>Os totais não mudam: o grupo vale 0 e quem tem valor são os itens dentro dele. Saldo, limite do cartão e os apps Android e Windows seguem corretos.</li>
+          </ul>
+        </div>
+      </section>
+
       <!-- ══ v1.20.3 ══ -->
-      <section class="versao-bloco atual" aria-labelledby="v1-20-3">
+      <section class="versao-bloco" aria-labelledby="v1-20-3">
         <div class="versao-cabecalho">
           <span class="versao-numero" id="v1-20-3"><span aria-hidden="true">🏷️</span> v1.20.3</span>
-          <span class="versao-badge">Versão Atual</span>
           <span class="versao-data">16/11/2026</span>
         </div>
 
