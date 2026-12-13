@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from financeiro import __version__, config
+from financeiro import __version__, config, regras
 
 log =logging.getLogger("financeiro.nuvem")
 TAMANHO_PAGINA = 1000
@@ -595,6 +595,12 @@ def converter(tabelas):
     for tabela in ("lancamentos", "itens", "pagamentos"):
         for linha in tabelas[tabela]:
             linha["valor"] = float(linha.get("valor") or 0)
+    # Itens em árvore: o pai de cada item vira "nivel", na ordem de leitura
+    por_lancamento = {}
+    for linha in tabelas["itens"]:
+        por_lancamento.setdefault(linha["lancamento_id"], []).append(linha)
+    tabelas["itens"] = [item for linhas in por_lancamento.values()
+                        for item in regras.montar_arvore(linhas)]
     for linha in tabelas["lancamentos"]:
         linha["pago"] = 1 if linha.get("pago") else 0
     for linha in tabelas["contas"]:

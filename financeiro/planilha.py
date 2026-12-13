@@ -69,12 +69,14 @@ def _linhas_de(l):
                "(dividido)" if pagamentos else l["banco"], l["estabelecimento"],
                "(dividido)" if pagamentos else l["forma"],
                l["parcela"] or "À vista",
-               "(lançamento com %d itens)" % len(itens) if itens else l["descricao"],
+               "(lançamento com %d itens)" % regras.contar_folhas(itens) if itens else l["descricao"],
                "(múltiplas)" if itens else l["categoria"], l["credor"], l["devedor"],
                "Pago" if l["pago"] else "Pendente", "Principal")
-        for n, i in enumerate(itens, 1):
+        rotulos = regras.rotulos_dos_itens(itens)
+        for n, i in enumerate(itens):
+            tipo = ("Grupo " if regras.eh_grupo(itens, n) else "Item ") + rotulos[n]
             yield (_data(i["data_original"]), "", i["valor"], "", "", "", "",
-                   i["descricao"], i["categoria"], "", "", "", "Item %d" % n)
+                   i["descricao"], i["categoria"], "", "", "", tipo)
         for n, p in enumerate(pagamentos, 1):
             yield ("", "", p["valor"], p["banco"], "", p["forma"], "", "", "", "",
                    "", "", "Pagamento %d" % n)
@@ -159,9 +161,11 @@ def ler(caminho):
             continue
         row = dict(zip(nomes, valores))
         tipo = _texto(row.get("Tipo"))
-        if tipo.startswith("Item "):
+        if tipo.startswith(("Item ", "Grupo ")):
             if atual:
                 atual["itens"].append(dict(
+                    # "2.1" tem um ponto: um nível abaixo
+                    nivel=tipo.split(" ", 1)[1].strip().count("."),
                     valor=_numero(row.get("Valor (R$)")),
                     categoria=_texto(row.get("Categoria")) or None,
                     descricao=_texto(row.get("Descrição")) or None,

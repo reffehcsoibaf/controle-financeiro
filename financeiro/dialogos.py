@@ -224,10 +224,17 @@ def texto_de_detalhes(lanc, todos):
         "Devedor: " + (lanc["devedor"] or "—"),
     ]
     valores = regras.itens_orientados(lanc)
-    for n, (item, valor) in enumerate(zip(lanc["itens"], valores), 1):
-        linhas.append("Item %d de %d: %s, %s, %s" % (
-            n, len(lanc["itens"]), item["descricao"] or "sem descrição",
-            regras.fmt_valor(valor), item["categoria"] or "sem categoria"))
+    rotulos = regras.rotulos_dos_itens(lanc["itens"])
+    for n, (item, valor) in enumerate(zip(lanc["itens"], valores)):
+        if regras.eh_grupo(lanc["itens"], n):
+            linhas.append("Grupo %s: %s, subtotal %s" % (
+                rotulos[n], item["descricao"] or "sem descrição",
+                regras.fmt_valor(regras.subtotal_do_grupo(
+                    lanc["itens"], valores, n))))
+        else:
+            linhas.append("Item %s: %s, %s, %s" % (
+                rotulos[n], item["descricao"] or "sem descrição",
+                regras.fmt_valor(valor), item["categoria"] or "sem categoria"))
     for n, pag in enumerate(lanc["pagamentos"], 1):
         linhas.append("Pagamento %d de %d: %s, %s, %s" % (
             n, len(lanc["pagamentos"]), pag["banco"] or "sem banco",
@@ -270,11 +277,16 @@ class Itens(wx.Dialog):
             self.lista.InsertColumn(col, titulo, width=largura, format=formato)
         contraste = icones.alto_contraste()
         valores = regras.itens_orientados(lanc)
+        rotulos = regras.rotulos_dos_itens(lanc["itens"])
         for n, (item, valor) in enumerate(zip(lanc["itens"], valores)):
+            grupo = regras.eh_grupo(lanc["itens"], n)
+            if grupo:
+                valor = regras.subtotal_do_grupo(lanc["itens"], valores, n)
             # Desconto vai na direção contrária à do lançamento
             entrada = (valor >= 0) == regras.eh_entrada(lanc)
-            self.lista.InsertItem(n, item["descricao"] or "Sem descrição")
-            self.lista.SetItem(n, 1, item["categoria"] or "Sem categoria")
+            self.lista.InsertItem(n, texto_do_item(item, rotulos[n], grupo))
+            self.lista.SetItem(n, 1, "" if grupo else (
+                item["categoria"] or "Sem categoria"))
             self.lista.SetItem(n, 2, regras.fmt_valor(valor),
                                indices["entrada" if entrada else "saida"])
             self.lista.SetItem(n, 3, regras.fmt_data(item["data_original"]))
@@ -302,13 +314,19 @@ class Itens(wx.Dialog):
         dlg.Destroy()
 
 
+def texto_do_item(item, rotulo, grupo):
+    """A descrição com o caminho na frente ("2.1 Arroz"); grupo leva "Grupo"."""
+    nome = item["descricao"] or "Sem descrição"
+    return ("Grupo %s %s" if grupo else "%s %s") % (rotulo, nome)
+
+
 def cabecalho_itens(lanc):
     return lanc["estabelecimento"] or lanc["descricao"] or (
         regras.fmt_data(lanc["data_origem"]))
 
 
 def texto_total_itens(lanc):
-    n = len(lanc["itens"])
+    n = regras.contar_folhas(lanc["itens"])
     return "%d %s. Total do lançamento: %s. Soma dos itens: %s." % (
         n, "item" if n == 1 else "itens", regras.fmt_valor(lanc["valor"]),
         regras.fmt_valor(sum(regras.itens_orientados(lanc))))

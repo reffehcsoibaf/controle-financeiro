@@ -9,7 +9,8 @@ DADOS = dict(data_origem="2026-10-01", data_vencimento=None, valor=-10.0,
              banco="Itaú", estabelecimento=None, forma="PIX",
              descricao="Mercado", categoria=None, credor=None, devedor=None,
              pago=False)
-ITEM = dict(valor=-4.0, categoria="Comida", descricao="Pão", data_original=None)
+ITEM = dict(valor=-4.0, categoria="Comida", descricao="Pão", data_original=None,
+            nivel=0)
 
 
 def servidor(*lancamentos, itens=(), pagamentos=()):

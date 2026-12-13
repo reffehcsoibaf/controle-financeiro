@@ -4,3 +4,4 @@ openpyxl>=3.1
 xlrd>=2.0
 pytest
 pyinstaller
+comtypes>=1.4

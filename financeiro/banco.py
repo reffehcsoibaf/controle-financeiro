@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS lancamentos (
     pago INTEGER NOT NULL, lancamento_vinculado_id INTEGER, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS itens (
     id INTEGER PRIMARY KEY, lancamento_id INTEGER NOT NULL, ordem INTEGER,
-    valor REAL NOT NULL, categoria TEXT, descricao TEXT, data_original TEXT);
+    valor REAL NOT NULL, categoria TEXT, descricao TEXT, data_original TEXT,
+    nivel INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pagamentos (
     id INTEGER PRIMARY KEY, lancamento_id INTEGER NOT NULL, ordem INTEGER,
     banco TEXT, forma TEXT, valor REAL NOT NULL);
@@ -62,7 +63,7 @@ _COLUNAS = {
                     "categoria", "credor", "devedor", "pago",
                     "lancamento_vinculado_id", "updated_at"),
     "itens": ("id", "lancamento_id", "ordem", "valor", "categoria",
-              "descricao", "data_original"),
+              "descricao", "data_original", "nivel"),
     "pagamentos": ("id", "lancamento_id", "ordem", "banco", "forma", "valor"),
     "contas": ("id", "nome_banco", "tipo", "saldo_inicial", "limite_total"),
     "opcoes": ("id", "campo", "valor"),
@@ -97,6 +98,10 @@ class Banco:
             if "editado_em" not in colunas:
                 self._con.execute(
                     "ALTER TABLE %s ADD COLUMN editado_em TEXT" % tabela)
+        # Itens em árvore: o nível de cada item (0 = raiz) é novo
+        if "nivel" not in {l["name"] for l in self._con.execute(
+                "PRAGMA table_info(itens)")}:
+            self._con.execute("ALTER TABLE itens ADD COLUMN nivel INTEGER DEFAULT 0")
         self._con.execute("PRAGMA user_version=%d" % VERSAO_ESQUEMA)
         self._con.commit()
 
@@ -195,6 +200,8 @@ class Banco:
                 dono = por_id.get(linha["lancamento_id"])
                 if dono is not None:
                     d = dict(linha)
+                    if tabela == "itens":
+                        d["nivel"] = d.get("nivel") or 0
                     for campo in ("banco", "forma", "categoria", "descricao"):
                         if campo in d:
                             d[campo] = d[campo] or ""
@@ -496,7 +503,8 @@ class Banco:
                     l["pago"] = bool(l["pago"])
                     envio["dados"] = l
                     envio["itens"] = [dict(x) for x in self._con.execute(
-                        "SELECT valor, categoria, descricao, data_original "
+                        "SELECT valor, categoria, descricao, data_original, "
+                        "COALESCE(nivel, 0) AS nivel "
                         "FROM itens WHERE lancamento_id = ? ORDER BY ordem, id",
                         (i,))]
                     envio["pagamentos"] = [dict(x) for x in self._con.execute(

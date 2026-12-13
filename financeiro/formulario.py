@@ -547,7 +547,8 @@ class Formulario(wx.Dialog):
         # total não muda, porque o sinal dele vem de Entrada ou Saída
         self.itens = [dict(valor=v, categoria=i["categoria"],
                            descricao=i["descricao"],
-                           data_original=i["data_original"])
+                           data_original=i["data_original"],
+                           nivel=i.get("nivel") or 0)
                       for i, v in zip(lanc["itens"], regras.itens_orientados(lanc))
                       ] if lanc else []
         self.pagamentos = [dict(banco=p["banco"], forma=p["forma"] or None,
@@ -748,10 +749,18 @@ class Formulario(wx.Dialog):
     # ---- itens ----
     def _preencher_itens(self, selecionar=None):
         self.lista.DeleteAllItems()
+        rotulos = regras.rotulos_dos_itens(self.itens)
+        valores = [i["valor"] for i in self.itens]
         for n, item in enumerate(self.itens):
-            self.lista.InsertItem(n, item["descricao"] or "Sem descrição")
-            self.lista.SetItem(n, 1, item["categoria"] or "Sem categoria")
-            self.lista.SetItem(n, 2, regras.fmt_valor(item["valor"]))
+            grupo = regras.eh_grupo(self.itens, n)
+            nome = item["descricao"] or "Sem descrição"
+            self.lista.InsertItem(n, ("Grupo %s %s" if grupo else "%s %s") % (
+                rotulos[n], nome))
+            self.lista.SetItem(n, 1, "" if grupo else (
+                item["categoria"] or "Sem categoria"))
+            self.lista.SetItem(n, 2, regras.fmt_valor(
+                regras.subtotal_do_grupo(self.itens, valores, n) if grupo
+                else item["valor"]))
             self.lista.SetItem(n, 3, regras.fmt_data(item.get("data_original")))
         self.navegacao.definir_linha(-1)
         if self.itens and selecionar is not None:
@@ -798,6 +807,9 @@ class Formulario(wx.Dialog):
                           limite=self._limite_para(n))
         if dlg.ShowModal() == wx.ID_OK:
             self.itens[n] = dlg.resultado
+            if regras.eh_grupo(self.itens, n):
+                # Grupo não tem valor próprio: vale a soma dos itens de dentro
+                self.itens[n]["valor"] = 0.0
             self._preencher_itens(n)
             self._falar_total("Item alterado.")
         dlg.Destroy()
@@ -807,9 +819,13 @@ class Formulario(wx.Dialog):
         if not 0 <= n < len(self.itens):
             self.fala.falar("Nenhum item selecionado.", True)
             return
-        del self.itens[n]
+        # Remover um grupo remove também os itens que estão dentro dele
+        fim = regras.fim_do_grupo(self.itens, n)
+        era_grupo = fim > n + 1
+        del self.itens[n:fim]
         self._preencher_itens(n)
-        self._falar_total("Item removido.")
+        self._falar_total("Grupo removido, com os itens dentro dele."
+                          if era_grupo else "Item removido.")
 
     # ---- importar lançamentos como itens ----
     def ids_importados(self):
@@ -826,22 +842,41 @@ class Formulario(wx.Dialog):
         dlg.Destroy()
 
     def receber_importados(self, selecionados):
-        ja_tinha = bool(self.itens)
+        # Cada item vira um valor com sinal: positivo se entrou dinheiro, negativo
+        # se saiu. O tipo do lançamento segue o saldo (saiu mais do que entrou =
+        # saída) e os itens ficam positivos na direção do saldo e negativos
+        # (desconto) na direção contrária.
+        entrada_antes = self.tipo.GetSelection() == 1
+        com_sinal = [i["valor"] * (1 if entrada_antes else -1)
+                     for i in self.itens]
+        novos = []
         for l in selecionados:
-            fontes = l["itens"] or [dict(valor=l["valor"], categoria=l["categoria"],
-                                         descricao=l["descricao"])]
-            for fonte in fontes:
-                self.itens.append(dict(
-                    valor=abs(fonte["valor"] or 0),
+            direcao = 1 if l["valor"] >= 0 else -1
+            if l["itens"]:
+                # Grupos (valor 0) não viram item; os de dentro entram soltos
+                fontes = [(f, (f["valor"] or 0) * direcao)
+                          for n, f in enumerate(l["itens"])
+                          if not regras.eh_grupo(l["itens"], n)]
+            else:
+                fontes = [(dict(categoria=l["categoria"], descricao=l["descricao"]),
+                           l["valor"] or 0)]
+            for fonte, valor in fontes:
+                com_sinal.append(valor)
+                novos.append(dict(
+                    valor=valor,
                     categoria=fonte["categoria"] or "",
                     descricao=fonte["descricao"] or "(sem descrição)",
                     data_original=l["data_origem"],
                     origem_lancamento_id=l["id"]))
-        if not ja_tinha:
-            negativo = any(l["valor"] < 0 for l in selecionados)
-            positivo = any(l["valor"] > 0 for l in selecionados)
-            if negativo != positivo:
-                self.tipo.SetSelection(0 if negativo else 1)
+        saldo = round(sum(com_sinal), 2)
+        entrada = entrada_antes if saldo == 0 else saldo > 0
+        fator = 1 if entrada else -1
+        for item, antigo in zip(self.itens, com_sinal):
+            item["valor"] = round(antigo * fator, 2)
+        for item in novos:
+            item["valor"] = round(item["valor"] * fator, 2)
+        self.itens.extend(novos)
+        self.tipo.SetSelection(1 if entrada else 0)
         # Credor e devedor vazios: só preenche se todos combinarem
         for campo, controle in (("credor", self.credor), ("devedor", self.devedor)):
             valores = {l[campo] for l in selecionados if l[campo]}
@@ -1040,7 +1075,8 @@ class Formulario(wx.Dialog):
                     cat_sem_lista += 1
                 self.itens.append(dict(
                     valor=round(abs(float(i["valor"])), 2), categoria=categoria or "",
-                    descricao=i.get("descricao") or "", data_original=None))
+                    descricao=i.get("descricao") or "", data_original=None,
+                    nivel=0))
             self._preencher_itens(0)
             preenchidos.append("%d itens" % len(itens_ia))
         elif _e_numero(dados.get("valor")):
@@ -1186,8 +1222,10 @@ class Formulario(wx.Dialog):
             return [dict(
                 comum, data_vencimento=vencimento, valor=valor, parcela=rotulo,
                 pagamentos=pags,
+                # O grupo (valor 0) fica, para os itens continuarem dentro dele
                 itens=[dict(item, valor=parte)
-                       for item, parte in zip(self.itens, partes) if parte])
+                       for n, (item, parte) in enumerate(zip(self.itens, partes))
+                       if parte or regras.eh_grupo(self.itens, n)])
                 for (rotulo, vencimento, valor), partes, pags
                 in zip(parcelas, rateio, pagamentos)]
         descricao = texto(self.descricao)

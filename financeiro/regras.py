@@ -269,6 +269,79 @@ def ratear_itens(valores, parcelas):
     return [[c / 100 for c in linha] for linha in tabela]
 
 
+# ---- itens em árvore (item dentro de item) ----
+# Uma lista plana em pré-ordem, cada item com "nivel" (0 = raiz). Grupo é o item
+# seguido de itens de nível maior; no banco vale 0 e a soma de todos continua
+# sendo o total do lançamento.
+
+def nivel_do_item(item):
+    return int(item.get("nivel") or 0)
+
+
+def eh_grupo(itens, n):
+    return n + 1 < len(itens) and nivel_do_item(itens[n + 1]) > nivel_do_item(itens[n])
+
+
+def contar_folhas(itens):
+    """Quantos itens têm valor de verdade (os grupos não contam)."""
+    return sum(1 for n in range(len(itens)) if not eh_grupo(itens, n))
+
+
+def rotulos_dos_itens(itens):
+    """Numeração por caminho: "1", "2", "2.1", "2.1.1"."""
+    contadores, saida = [], []
+    for item in itens:
+        nivel = max(0, min(nivel_do_item(item), len(contadores)))
+        del contadores[nivel + 1:]
+        if len(contadores) == nivel:
+            contadores.append(0)
+        contadores[nivel] += 1
+        saida.append(".".join(str(c) for c in contadores))
+    return saida
+
+
+def fim_do_grupo(itens, n):
+    """Posição logo depois do último descendente do item n."""
+    fim = n + 1
+    while fim < len(itens) and nivel_do_item(itens[fim]) > nivel_do_item(itens[n]):
+        fim += 1
+    return fim
+
+
+def subtotal_do_grupo(itens, valores, n):
+    return round(sum(valores[k] for k in range(n + 1, fim_do_grupo(itens, n))
+                     if not eh_grupo(itens, k)), 2)
+
+
+def montar_arvore(linhas):
+    """Linhas da tabela de itens do servidor (com id e item_pai_id) viram a lista
+    plana em pré-ordem, com "nivel" e "ordem" refeitos. Sem pai (ou com pai que
+    não existe), o item é raiz; nenhum valor some."""
+    ids = {l["id"] for l in linhas}
+    ordenadas = sorted(linhas, key=lambda l: (l.get("ordem") or 0, l["id"]))
+    filhos = {}
+    for l in ordenadas:
+        pai = l.get("item_pai_id")
+        filhos.setdefault(pai if pai in ids else None, []).append(l)
+    saida, vistos = [], set()
+
+    def visitar(l, nivel):
+        if l["id"] in vistos:
+            return
+        vistos.add(l["id"])
+        saida.append(dict(l, nivel=nivel))
+        for f in filhos.get(l["id"], []):
+            visitar(f, nivel + 1)
+
+    for l in filhos.get(None, []):
+        visitar(l, 0)
+    for l in ordenadas:  # sobrou algo (ciclo): entra como raiz
+        visitar(l, 0)
+    for n, l in enumerate(saida):
+        l["ordem"] = n
+    return saida
+
+
 def itens_orientados(lanc):
     """Valores dos itens como o site entende: positivo é item normal e negativo
     é desconto. Há lançamentos antigos gravados com os itens negativos; como o
@@ -293,7 +366,8 @@ def eh_entrada(lanc):
 def descricao_de(lanc):
     """Com itens, a descrição vem deles, como na tabela do site."""
     if lanc["itens"]:
-        textos = [i["descricao"] for i in lanc["itens"] if i["descricao"]]
+        textos = [i["descricao"] for n, i in enumerate(lanc["itens"])
+                  if i["descricao"] and not eh_grupo(lanc["itens"], n)]
         if textos:
             juntos = " / ".join(textos)
             # Com itens não há descrição própria para levar a etiqueta da parcela

@@ -7,7 +7,7 @@ Coluna = namedtuple("Coluna", "chave titulo largura direita valor")
 
 
 def _itens(l):
-    n = len(l["itens"])
+    n = regras.contar_folhas(l["itens"])
     return "" if not n else "1 item" if n == 1 else "%d itens" % n
 
 

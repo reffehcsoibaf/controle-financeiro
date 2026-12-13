@@ -1,3 +1,12 @@
+# Versão 2026.12.13.0
+Item dentro de item: o programa passa a ler, mostrar e preservar os grupos de itens criados no site.
+
+Itens com grupos:
+O grupo aparece como "Grupo 2" com o subtotal, e os itens de dentro como "Item 2.1". A coluna Itens e a descrição do lançamento não contam o grupo. Remover um grupo remove o que está dentro. O grupo vale 0, então o total do lançamento não muda. O programa ainda não cria grupos novos; isso é feito no site.
+
+Planilha:
+A exportação e a importação mantêm os grupos.
+
 # Versão 2026.11.07.0
 Corrige a sincronização: adicionar uma opção às listas (banco, categoria etc.) era recusada pelo servidor e travava as demais alterações na fila de pendentes.
 

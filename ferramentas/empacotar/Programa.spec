@@ -10,7 +10,7 @@ datas = [(os.path.join(RAIZ, "financeiro", "guia.txt"), "financeiro"),
          (os.path.join(RAIZ, "financeiro", "novidades.txt"), "financeiro")]
 binaries = []
 hiddenimports = collect_submodules("financeiro")
-for pacote in ("accessible_output2", "openpyxl", "xlrd"):
+for pacote in ("accessible_output2", "comtypes", "openpyxl", "xlrd"):
     d, b, h = collect_all(pacote)
     datas += d
     binaries += b
