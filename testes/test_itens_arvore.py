@@ -94,3 +94,11 @@ def test_planilha_grava_grupo_e_item_com_caminho():
                  (0, "G", 0), (10, "a", 1), (5, "b", 1), (4.5, "x", 0))])
     tipos = [linha[-1] for linha in planilha._linhas_de(l)]
     assert tipos == ["Principal", "Grupo 1", "Item 1.1", "Item 1.2", "Item 2"]
+
+
+def test_janela_de_itens_mostra_um_nivel_por_vez():
+    from financeiro import dialogos
+    itens = [dict(nivel=n) for n in (0, 1, 1, 1, 2, 0)]
+    assert dialogos.filhos_diretos(itens, -1) == [0, 5]   # grupo e o item solto
+    assert dialogos.filhos_diretos(itens, 0) == [1, 2, 3]  # dentro do grupo
+    assert dialogos.filhos_diretos(itens, 3) == [4]        # subgrupo

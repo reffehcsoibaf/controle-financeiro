@@ -253,13 +253,27 @@ def texto_de_detalhes(lanc, todos):
 class Itens(wx.Dialog):
     """Lançamento com vários itens: uma tabela só dele."""
 
-    def __init__(self, pai, lanc, todos):
-        super().__init__(pai, title="Itens: " + cabecalho_itens(lanc),
-                         size=(760, 460),
+    def __init__(self, pai, lanc, todos, grupo=-1):
+        """grupo = posição do grupo aberto em lanc["itens"]; -1 mostra o primeiro nível.
+        Enter num grupo abre outra janela só com o que está dentro dele."""
+        rotulos = regras.rotulos_dos_itens(lanc["itens"])
+        self.grupo = grupo
+        titulo = "Itens: " + cabecalho_itens(lanc)
+        if grupo >= 0:
+            titulo = "Grupo %s: %s" % (
+                rotulos[grupo], lanc["itens"][grupo]["descricao"] or "sem descrição")
+        super().__init__(pai, title=titulo, size=(760, 460),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.lanc, self.todos = lanc, todos
         caixa = wx.BoxSizer(wx.VERTICAL)
-        total = wx.StaticText(self, label=texto_total_itens(lanc))
+        valores = regras.itens_orientados(lanc)
+        if grupo >= 0:
+            texto = "%s. Subtotal do grupo: %s." % (
+                titulo, regras.fmt_valor(regras.subtotal_do_grupo(
+                    lanc["itens"], valores, grupo)))
+        else:
+            texto = texto_total_itens(lanc)
+        total = wx.StaticText(self, label=texto)
         fonte = total.GetFont()
         fonte.MakeBold()
         total.SetFont(fonte)
@@ -276,24 +290,27 @@ class Itens(wx.Dialog):
                 ("Data original", 100, wx.LIST_FORMAT_LEFT))):
             self.lista.InsertColumn(col, titulo, width=largura, format=formato)
         contraste = icones.alto_contraste()
-        valores = regras.itens_orientados(lanc)
-        rotulos = regras.rotulos_dos_itens(lanc["itens"])
-        for n, (item, valor) in enumerate(zip(lanc["itens"], valores)):
-            grupo = regras.eh_grupo(lanc["itens"], n)
-            if grupo:
+        # posições (em lanc["itens"]) dos itens deste nível, na ordem da lista
+        self.posicoes = filhos_diretos(lanc["itens"], grupo)
+        for linha, n in enumerate(self.posicoes):
+            item, valor = lanc["itens"][n], valores[n]
+            eh_grupo = regras.eh_grupo(lanc["itens"], n)
+            if eh_grupo:
                 valor = regras.subtotal_do_grupo(lanc["itens"], valores, n)
             # Desconto vai na direção contrária à do lançamento
             entrada = (valor >= 0) == regras.eh_entrada(lanc)
-            self.lista.InsertItem(n, texto_do_item(item, rotulos[n], grupo))
-            self.lista.SetItem(n, 1, "" if grupo else (
+            self.lista.InsertItem(linha, texto_do_item(item, rotulos[n], eh_grupo))
+            self.lista.SetItem(linha, 1, "" if eh_grupo else (
                 item["categoria"] or "Sem categoria"))
-            self.lista.SetItem(n, 2, regras.fmt_valor(valor),
+            self.lista.SetItem(linha, 2, regras.fmt_valor(valor),
                                indices["entrada" if entrada else "saida"])
-            self.lista.SetItem(n, 3, regras.fmt_data(item["data_original"]))
+            self.lista.SetItem(linha, 3, regras.fmt_data(item["data_original"]))
             if not contraste:
                 self.lista.SetItemTextColour(
-                    n, icones.COR_ENTRADA if entrada else icones.COR_SAIDA)
-        self.navegacao = NavegacaoDeColunas(self.lista, pai.fala)
+                    linha, icones.COR_ENTRADA if entrada else icones.COR_SAIDA)
+        self.lista.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._abrir_item)
+        self.fala = pai.fala
+        self.navegacao = NavegacaoDeColunas(self.lista, self.fala)
         caixa.Add(self.lista, 1, wx.EXPAND | wx.ALL, 8)
         botoes = wx.BoxSizer(wx.HORIZONTAL)
         detalhes = wx.Button(self, label="Detalhes do lançamento")
@@ -304,14 +321,36 @@ class Itens(wx.Dialog):
         self.SetSizer(caixa)
         self.Layout()
         self.lista.SetFocus()
-        if lanc["itens"]:
+        if self.posicoes:
             self.lista.Select(0)
             self.lista.Focus(0)
+
+    def _abrir_item(self, evt):
+        """Enter num grupo abre a janela do que está dentro dele."""
+        linha = evt.GetIndex()
+        if not 0 <= linha < len(self.posicoes):
+            return
+        n = self.posicoes[linha]
+        if not regras.eh_grupo(self.lanc["itens"], n):
+            return
+        dlg = Itens(self, self.lanc, self.todos, n)
+        dlg.ShowModal()
+        dlg.Destroy()
 
     def _detalhes(self, _evt):
         dlg = Detalhes(self, self.lanc, self.todos)
         dlg.ShowModal()
         dlg.Destroy()
+
+
+def filhos_diretos(itens, grupo):
+    """Posições dos itens logo abaixo de `grupo` (-1 = raiz), na ordem."""
+    if grupo < 0:
+        nivel, ini, fim = 0, 0, len(itens)
+    else:
+        nivel = regras.nivel_do_item(itens[grupo]) + 1
+        ini, fim = grupo + 1, regras.fim_do_grupo(itens, grupo)
+    return [n for n in range(ini, fim) if regras.nivel_do_item(itens[n]) == nivel]
 
 
 def texto_do_item(item, rotulo, grupo):

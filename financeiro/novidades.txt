@@ -1,3 +1,9 @@
+# Versão 2026.12.13.1
+Itens em níveis: a janela de itens de um lançamento mostra só o primeiro nível.
+
+Como usar:
+Com Enter num lançamento que tem itens, abre a lista dos itens do primeiro nível. Enter num grupo abre outra janela com o conteúdo dele (e um subgrupo abre do mesmo jeito). Esc fecha a janela e volta um nível. O texto no alto da janela mostra o subtotal do grupo.
+
 # Versão 2026.12.13.0
 Item dentro de item: o programa passa a ler, mostrar e preservar os grupos de itens criados no site.
 
