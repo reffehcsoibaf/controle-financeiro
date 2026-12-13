@@ -12,6 +12,8 @@ data class EntradaItem(
     val dataOriginal: String = "",
     /** De qual lançamento antigo o item veio (consolidação); 0 se não veio de nenhum. Não é gravado. */
     val origemId: Long = 0,
+    /** Nível na árvore de itens (0 = raiz). Vem de um item já gravado; vai junto para não perder a estrutura. */
+    val nivel: Int = 0,
 )
 
 /** Uma parte do pagamento dividido, ainda como texto. */
@@ -165,7 +167,7 @@ object NovoLancamento {
         val erroPagamentos = if (e.dividir) erroDePagamentos(e.pagamentos, valor) else ""
         if (erroPagamentos.isNotEmpty()) return ResultadoNovo.Erro(erroPagamentos)
         fun texto(t: String) = t.trim().ifEmpty { null }
-        val itens = e.itens.map { Item(Regras.lerValor(it.valor), texto(it.categoria), texto(it.descricao), texto(it.dataOriginal)) }
+        val itens = e.itens.map { Item(Regras.lerValor(it.valor), texto(it.categoria), texto(it.descricao), texto(it.dataOriginal), it.nivel) }
         val pagamentos = if (e.dividir) {
             e.pagamentos.map { Pagamento(it.banco.trim(), texto(it.forma), Regras.lerValor(it.valor)) }
         } else {
@@ -220,7 +222,10 @@ object NovoLancamento {
                 modelo.pagamentos.zip(partes).filter { it.second != 0.0 }.map { (p, v) -> p.copy(valor = v) }
             }.orEmpty()
             val itens = partesItens?.get(n)?.let { partes ->
-                modelo.itens.zip(partes).filter { it.second != 0.0 }.map { (i, v) -> i.copy(valor = v) }
+                // Grupo (valor 0 com itens dentro) fica, para os filhos continuarem dentro dele
+                val niveis = modelo.itens.map { it.nivel }
+                modelo.itens.zip(partes).filterIndexed { n, (_, v) -> v != 0.0 || ArvoreItens.ehGrupo(niveis, n) }
+                    .map { (i, v) -> i.copy(valor = v) }
             }.orEmpty()
             modelo.copy(
                 dataVencimento = vencimento, valor = valor, pago = false, parcela = rotulo,
@@ -265,7 +270,7 @@ object NovoLancamento {
             itens = l.itens.mapIndexed { n, i ->
                 EntradaItem(
                     Formatacao.numero(valoresItens[n]), i.categoria.orEmpty(), i.descricao.orEmpty(),
-                    i.dataOriginal.orEmpty(),
+                    i.dataOriginal.orEmpty(), 0, i.nivel,
                 )
             },
             dividir = l.pagamentos.isNotEmpty(),

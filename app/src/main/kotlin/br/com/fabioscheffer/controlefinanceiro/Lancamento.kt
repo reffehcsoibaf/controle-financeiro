@@ -9,6 +9,8 @@ data class Item(
     val descricao: String?,
     /** Data do lançamento antigo de onde o item veio (aaaa-mm-dd); não aparece, mas não pode se perder. */
     val dataOriginal: String? = null,
+    /** Nível na árvore de itens (0 = raiz). Um item seguido de itens de nível maior é um grupo (valor 0). */
+    val nivel: Int = 0,
 )
 
 /** Parte do valor paga por outro banco ou forma (financeiro_pagamentos_lancamento). */
@@ -39,6 +41,12 @@ data class Lancamento(
     /** Outro lançamento ligado a este (o par do pagamento de fatura); null se não há. */
     val vinculadoId: Long? = null,
 ) {
+    /** Níveis dos itens, na ordem de leitura. */
+    val niveisItens: List<Int> get() = itens.map { it.nivel }
+
+    /** Quantos itens têm valor de verdade (grupos não contam). */
+    val quantidadeItens: Int get() = ArvoreItens.contarFolhas(niveisItens)
+
     companion object {
         private fun texto(o: JSONObject, k: String): String? = if (o.isNull(k)) null else o.getString(k)
 

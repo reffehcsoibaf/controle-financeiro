@@ -118,12 +118,12 @@ object Offline {
         .put("pagamentos", JSONArray(d.pagamentos.map { pagamentoParaJson(it) }))
 
     private fun itemParaJson(i: Item) = JSONObject().put("valor", i.valor).put("categoria", ou(i.categoria))
-        .put("descricao", ou(i.descricao)).put("dataOriginal", ou(i.dataOriginal))
+        .put("descricao", ou(i.descricao)).put("dataOriginal", ou(i.dataOriginal)).put("nivel", i.nivel)
 
     private fun pagamentoParaJson(p: Pagamento) =
         JSONObject().put("banco", ou(p.banco)).put("forma", ou(p.forma)).put("valor", p.valor)
 
-    private fun itemDeJson(o: JSONObject) = Item(o.getDouble("valor"), o.txt("categoria"), o.txt("descricao"), o.txt("dataOriginal"))
+    private fun itemDeJson(o: JSONObject) = Item(o.getDouble("valor"), o.txt("categoria"), o.txt("descricao"), o.txt("dataOriginal"), o.optInt("nivel", 0))
     private fun pagamentoDeJson(o: JSONObject) = Pagamento(o.txt("banco"), o.txt("forma"), o.getDouble("valor"))
 
     private fun <T> JSONArray.mapear(f: (JSONObject) -> T): List<T> = List(length()) { f(getJSONObject(it)) }

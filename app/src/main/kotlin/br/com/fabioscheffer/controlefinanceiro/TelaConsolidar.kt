@@ -64,15 +64,46 @@ object Consolidar {
         }.sortedByDescending { it.dataOrigem.orEmpty() }
     }
 
-    /** Os itens que um lançamento antigo vira: os dele, ou um só com o valor e a descrição dele. Sempre positivos. */
-    fun itensDe(l: Lancamento): List<EntradaItem> {
-        val fontes = l.itens.ifEmpty { listOf(Item(l.valor, l.categoria, l.descricao)) }
-        return fontes.map {
-            EntradaItem(
-                Formatacao.numero(Math.abs(it.valor)), it.categoria.orEmpty(),
-                it.descricao.orEmpty().ifBlank { "(sem descrição)" }, l.dataOrigem.orEmpty(), l.id,
-            )
+    /**
+     * Os itens que um lançamento antigo vira (os dele, ou um só com o valor e a descrição dele), com o
+     * valor assinado pela direção do dinheiro: positivo se entrou, negativo se saiu.
+     */
+    fun contribuicoes(l: Lancamento): List<Pair<Item, Double>> {
+        if (l.itens.isEmpty()) return listOf(Item(l.valor, l.categoria, l.descricao) to l.valor)
+        val direcao = if (l.valor >= 0) 1.0 else -1.0
+        // No banco os itens de uma saída ficam positivos; se a soma já bate com o total com sinal, valem como estão
+        val jaAssinados = Regras.somar(l.itens.map { it.valor }) == Regras.somar(listOf(l.valor))
+        // Grupos (valor 0) não viram item; os itens de dentro entram soltos
+        val niveis = l.niveisItens
+        return l.itens.filterIndexed { n, _ -> !ArvoreItens.ehGrupo(niveis, n) }
+            .map { it.copy(nivel = 0) to if (jaAssinados) it.valor else it.valor * direcao }
+    }
+
+    /**
+     * Junta os itens já digitados com os lançamentos escolhidos. Cada item entra com o sinal da direção do
+     * dinheiro e o tipo do lançamento novo segue o saldo: saiu mais do que entrou é saída. Os itens ficam
+     * positivos na direção do saldo e negativos (desconto) na contrária.
+     * Devolve os itens e se o lançamento é entrada.
+     */
+    fun combinar(atuais: List<EntradaItem>, entradaAtual: Boolean, escolhidos: List<Lancamento>): Pair<List<EntradaItem>, Boolean> {
+        val fatorAntes = if (entradaAtual) 1.0 else -1.0
+        // null = item com valor que não é número: fica como está
+        val assinadosAtuais = atuais.map { runCatching { Regras.lerValor(it.valor) * fatorAntes }.getOrNull() }
+        val novas = escolhidos.flatMap { l ->
+            contribuicoes(l).map { (item, valor) ->
+                EntradaItem(
+                    "", item.categoria.orEmpty(), item.descricao.orEmpty().ifBlank { "(sem descrição)" },
+                    l.dataOrigem.orEmpty(), l.id,
+                ) to valor
+            }
         }
+        val saldo = Regras.somar(assinadosAtuais.filterNotNull() + novas.map { it.second })
+        val entrada = if (saldo == 0.0) entradaAtual else saldo > 0
+        val fator = if (entrada) 1.0 else -1.0
+        val reajustados = atuais.zip(assinadosAtuais).map { (item, v) ->
+            if (v == null) item else item.copy(valor = Formatacao.numero(v * fator))
+        }
+        return (reajustados + novas.map { (item, v) -> item.copy(valor = Formatacao.numero(v * fator)) }) to entrada
     }
 }
 
@@ -152,7 +183,8 @@ fun TelaConsolidar(
                 val alternar = {
                     val novos = if (marcado) marcados - l.id else marcados + l.id
                     marcadosTexto = novos.joinToString(",")
-                    val total = Regras.somar(estado.todos.filter { it.id in novos }.map { Math.abs(it.valor) })
+                    // Saldo entre entradas e saídas: é o valor que o lançamento novo vai ter
+                    val total = Math.abs(Regras.somar(estado.todos.filter { it.id in novos }.map { it.valor }))
                     aviso = (if (marcado) "Desmarcado. " else "Marcado. ") + when (novos.size) {
                         0 -> "Nenhum marcado."
                         1 -> "1 marcado, total ${Formatacao.reaisFalado(total)}."

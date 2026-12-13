@@ -75,7 +75,9 @@ object Regras {
 
     /** Com itens, a descrição vem deles, como na tabela do site. */
     fun descricaoDe(l: Lancamento): String {
-        val textos = l.itens.mapNotNull { it.descricao?.takeIf { d -> d.isNotBlank() } }
+        val niveis = l.niveisItens
+        val textos = l.itens.filterIndexed { n, _ -> !ArvoreItens.ehGrupo(niveis, n) }
+            .mapNotNull { it.descricao?.takeIf { d -> d.isNotBlank() } }
         if (textos.isNotEmpty()) {
             val juntos = textos.joinToString(" / ")
             return l.parcela?.takeIf { it.isNotBlank() }?.let { "$juntos — $it" } ?: juntos

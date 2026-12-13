@@ -35,12 +35,15 @@ object Planilha {
                 if (l.pagamentos.isNotEmpty()) "(dividido)" else l.banco, l.estabelecimento,
                 if (l.pagamentos.isNotEmpty()) "(dividido)" else l.forma,
                 l.parcela ?: "À vista",
-                if (l.itens.isNotEmpty()) "(lançamento com ${l.itens.size} itens)" else l.descricao,
+                if (l.itens.isNotEmpty()) "(lançamento com ${l.quantidadeItens} itens)" else l.descricao,
                 if (l.itens.isNotEmpty()) "(múltiplas)" else l.categoria,
                 l.credor, l.devedor, status, "Principal",
             )
+            val niveis = l.niveisItens
+            val rotulos = ArvoreItens.rotulos(niveis)
             l.itens.forEachIndexed { n, i ->
-                saida += listOf(data(i.dataOriginal), "", i.valor, "", "", "", "", i.descricao, i.categoria, "", "", "", "Item ${n + 1}")
+                val tipo = if (ArvoreItens.ehGrupo(niveis, n)) "Grupo ${rotulos[n]}" else "Item ${rotulos[n]}"
+                saida += listOf(data(i.dataOriginal), "", i.valor, "", "", "", "", i.descricao, i.categoria, "", "", "", tipo)
             }
             l.pagamentos.forEachIndexed { n, p ->
                 saida += listOf("", "", p.valor, p.banco, "", p.forma, "", "", "", "", "", "", "Pagamento ${n + 1}")
@@ -394,9 +397,11 @@ object Planilha {
             val row = HashMap<String, Any?>()
             cab.forEachIndexed { i, n -> row[n] = valores.getOrNull(i) }
             val tipo = texto(row["Tipo"])
-            if (tipo.startsWith("Item ")) {
+            if (tipo.startsWith("Item ") || tipo.startsWith("Grupo ")) {
+                // O caminho "2.1" diz o nível: um ponto a mais é um nível a mais
+                val nivel = tipo.substringAfter(' ').trim().count { it == '.' }
                 saida.lastOrNull()?.itens?.add(
-                    Item(numero(row["Valor (R\$)"]), ou(row["Categoria"]), ou(row["Descrição"]), lerData(row["Data Origem"])),
+                    Item(numero(row["Valor (R\$)"]), ou(row["Categoria"]), ou(row["Descrição"]), lerData(row["Data Origem"]), nivel),
                 )
                 continue
             }

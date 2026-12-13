@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 2026.12.13.0
+- Item dentro de item: o app lê, mostra e preserva os grupos de itens criados no site. O grupo aparece como
+  "Grupo 2: nome, subtotal ..." e os itens de dentro como "Item 2.1: ...", com recuo na lista do formulário.
+  O contador de itens e a descrição do lançamento não contam o grupo. Remover um grupo remove o que está dentro.
+  O app ainda não cria grupos novos (isso é feito no site). A estrutura vale também no modo offline e na planilha.
+  O grupo vale 0, então o total do lançamento não muda.
+
 ## 2026.11.17.0
 - Atualização automática: com o app aberto, a lista é atualizada sozinha a cada 15 segundos (e ao voltar
   para o app depois de um tempo). É silenciosa: não fala nada, não mexe no foco e não bloqueia botões.

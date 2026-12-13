@@ -63,7 +63,8 @@ class SupabaseApi(
     /** Todos os lançamentos da pessoa, cada um com seus itens e pagamentos. */
     fun baixarLancamentos(sessao: Sessao): List<Lancamento> {
         val itens = tabela("financeiro_itens_lancamento", sessao)
-            .groupBy({ it.getLong("lancamento_id") }, { Lancamento.itemDe(it) })
+            .groupBy { it.getLong("lancamento_id") }
+            .mapValues { (_, linhas) -> ArvoreItens.montar(linhas) }
         val pagamentos = tabela("financeiro_pagamentos_lancamento", sessao)
             .groupBy({ it.getLong("lancamento_id") }, { Lancamento.pagamentoDe(it) })
         return tabela("financeiro_lancamentos", sessao).map {
@@ -301,6 +302,7 @@ class SupabaseApi(
             d.itens.map {
                 JSONObject().put("valor", it.valor).put("categoria", ou(it.categoria))
                     .put("descricao", ou(it.descricao)).put("data_original", ou(it.dataOriginal))
+                    .put("nivel", it.nivel)
             }
         )
         val pagamentos = JSONArray(

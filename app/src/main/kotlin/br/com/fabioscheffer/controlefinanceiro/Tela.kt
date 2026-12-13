@@ -607,7 +607,7 @@ private fun TelaExcluir(estado: Estado, l: Lancamento, acoes: Acoes, aoCancelar:
     val par = l.vinculadoId?.let { v -> estado.todos.firstOrNull { it.id == v } }
     val campos = estado.config.campos
     val junto = listOfNotNull(
-        if (l.itens.isNotEmpty()) (if (l.itens.size == 1) "o item" else "os ${l.itens.size} itens") else null,
+        if (l.itens.isNotEmpty()) (if (l.quantidadeItens == 1) "o item" else "os ${l.quantidadeItens} itens") else null,
         if (l.pagamentos.isNotEmpty()) {
             if (l.pagamentos.size == 1) "o pagamento" else "os ${l.pagamentos.size} pagamentos"
         } else {
@@ -634,7 +634,7 @@ private fun TelaExcluir(estado: Estado, l: Lancamento, acoes: Acoes, aoCancelar:
             }
             item { Text("Você vai excluir: ${Formatacao.fala(l, campos)}.") }
             if (junto.isNotEmpty()) {
-                item { Text(junto.joinToString(" e ").replaceFirstChar { it.uppercase() } + (if (l.itens.size + l.pagamentos.size > 1) " dele também serão apagados." else " dele também será apagado.")) }
+                item { Text(junto.joinToString(" e ").replaceFirstChar { it.uppercase() } + (if (l.quantidadeItens + l.pagamentos.size > 1) " dele também serão apagados." else " dele também será apagado.")) }
             }
             if (par != null) {
                 item { Text("Ele está vinculado a outro lançamento: ${Formatacao.fala(par, campos)}.") }
@@ -854,13 +854,13 @@ private fun ComboCampo(rotulo: String, valor: String, opcoes: List<String>, aoMu
 
 private val SaverItens = Saver<List<EntradaItem>, String>(
     save = { lista ->
-        JSONArray(lista.map { JSONArray(listOf(it.valor, it.categoria, it.descricao, it.dataOriginal, it.origemId)) }).toString()
+        JSONArray(lista.map { JSONArray(listOf(it.valor, it.categoria, it.descricao, it.dataOriginal, it.origemId, it.nivel)) }).toString()
     },
     restore = { texto ->
         val a = JSONArray(texto)
         List(a.length()) { i ->
             val x = a.getJSONArray(i)
-            EntradaItem(x.getString(0), x.getString(1), x.getString(2), x.optString(3), x.optLong(4))
+            EntradaItem(x.getString(0), x.getString(1), x.getString(2), x.optString(3), x.optLong(4), x.optInt(5, 0))
         }
     },
 )
@@ -884,19 +884,25 @@ private fun TextoAvisado(texto: String) {
     Text(texto, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
-private fun falaDoItem(n: Int, i: EntradaItem): String {
+private fun falaDoItem(rotulo: String, i: EntradaItem, grupo: Boolean = false, subtotal: Double = 0.0): String {
+    if (grupo) {
+        return "Grupo $rotulo: " + listOfNotNull(
+            i.descricao.trim().ifEmpty { null }, "subtotal ${Formatacao.reaisFalado(subtotal)}",
+        ).joinToString(", ")
+    }
     val valor = Regras.lerValor(i.valor)
     val partes = listOfNotNull(
         i.descricao.trim().ifEmpty { null }, i.categoria.trim().ifEmpty { null },
         if (valor < 0) "desconto de ${Formatacao.reaisFalado(abs(valor))}" else Formatacao.reaisFalado(valor),
     )
-    return "Item $n: ${partes.joinToString(", ")}"
+    return "Item $rotulo: ${partes.joinToString(", ")}"
 }
 
 private fun resumoDosItens(itens: List<EntradaItem>): String {
     if (itens.isEmpty()) return "Nenhum item. O valor do lançamento é o que você digitar no campo Valor."
-    val soma = NovoLancamento.somaDosItens(itens) ?: return "${itens.size} itens, com um valor inválido."
-    return (if (itens.size == 1) "1 item" else "${itens.size} itens") +
+    val quantos = ArvoreItens.contarFolhas(itens.map { it.nivel })
+    val soma = NovoLancamento.somaDosItens(itens) ?: return "$quantos itens, com um valor inválido."
+    return (if (quantos == 1) "1 item" else "$quantos itens") +
         ", total ${Formatacao.reaisFalado(soma)}. O valor do lançamento é a soma dos itens."
 }
 
@@ -1037,8 +1043,11 @@ private fun TelaNovo(estado: Estado, acoes: Acoes) {
             avisoLocal = "Informe o valor do item em números, por exemplo 12,50."
             return
         }
-        val assinado = lido
         val editando = itemEditando
+        val niveisAtuais = itens.map { it.nivel }
+        val editandoGrupo = editando in itens.indices && ArvoreItens.ehGrupo(niveisAtuais, editando)
+        // Grupo não tem valor próprio: vale a soma dos itens de dentro
+        val assinado = if (editandoGrupo) 0.0 else lido
         if (valorDocumento >= 0) {
             val outros = itens.filterIndexed { i, _ -> i != editando }
                 .sumOf { abs(NovoLancamento.valorOuZero(it.valor)) }
@@ -1051,7 +1060,7 @@ private fun TelaNovo(estado: Estado, acoes: Acoes) {
         }
         val novo = EntradaItem(
             Formatacao.numero(assinado), itemCategoria.trim(), itemDescricao.trim(),
-            itens.getOrNull(editando)?.dataOriginal.orEmpty(),
+            itens.getOrNull(editando)?.dataOriginal.orEmpty(), 0, itens.getOrNull(editando)?.nivel ?: 0,
         )
         itens = if (editando in itens.indices) {
             itens.toMutableList().also { it[editando] = novo }
@@ -1065,17 +1074,21 @@ private fun TelaNovo(estado: Estado, acoes: Acoes) {
     fun editarItem(n: Int) {
         val i = itens[n]
         val lido = Regras.lerValor(i.valor)
+        val rotulo = ArvoreItens.rotulos(itens.map { it.nivel })[n]
         itemEditando = n
         itemValor = Formatacao.numero(lido)
         itemCategoria = i.categoria
         itemDescricao = i.descricao
-        avisoLocal = "Editando o item ${n + 1}. Altere os campos e use Salvar alterações."
+        avisoLocal = "Editando o item $rotulo. Altere os campos e use Salvar alterações."
     }
 
     fun removerItem(n: Int) {
-        itens = itens.filterIndexed { i, _ -> i != n }
-        if (itemEditando == n) limparFormularioDeItem() else if (itemEditando > n) itemEditando -= 1
-        avisoLocal = "Item removido. " + resumoDosItens(itens)
+        // Remover um grupo remove também os itens que estão dentro dele
+        val fim = ArvoreItens.fimDoGrupo(itens.map { it.nivel }, n)
+        val eraGrupo = fim > n + 1
+        itens = itens.filterIndexed { i, _ -> i < n || i >= fim }
+        if (itemEditando in n until fim) limparFormularioDeItem() else if (itemEditando >= fim) itemEditando -= (fim - n)
+        avisoLocal = (if (eraGrupo) "Grupo removido, com os itens dentro dele. " else "Item removido. ") + resumoDosItens(itens)
     }
 
     fun limparFormularioDePagamento() {
@@ -1139,14 +1152,10 @@ private fun TelaNovo(estado: Estado, acoes: Acoes) {
 
     // Lançamentos antigos viram itens: os itens deles entram aqui, e os originais saem ao salvar.
     fun receberConsolidados(escolhidos: List<Lancamento>) {
-        val jaTinha = itens.isNotEmpty()
-        itens = itens + escolhidos.flatMap { Consolidar.itensDe(it) }
+        val (combinados, ficouEntrada) = Consolidar.combinar(itens, entrada, escolhidos)
+        itens = combinados
+        entrada = ficouEntrada
         itensAbertos = true
-        if (!jaTinha) {
-            val negativo = escolhidos.any { it.valor < 0 }
-            val positivo = escolhidos.any { it.valor > 0 }
-            if (negativo != positivo) entrada = positivo
-        }
         if (credor.isBlank()) escolhidos.mapNotNull { it.credor?.takeIf { c -> c.isNotBlank() } }.distinct()
             .singleOrNull()?.let { credor = it }
         if (devedor.isBlank()) escolhidos.mapNotNull { it.devedor?.takeIf { c -> c.isNotBlank() } }.distinct()
@@ -1358,16 +1367,28 @@ private fun TelaNovo(estado: Estado, acoes: Acoes) {
                         )
                     }
                 }
+                val niveisItens = itens.map { it.nivel }
+                val rotulosItens = ArvoreItens.rotulos(niveisItens)
+                val valoresItens = itens.map { NovoLancamento.valorOuZero(it.valor) }
                 itemsIndexed(itens) { n, i ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(falaDoItem(n + 1, i))
+                    val grupo = ArvoreItens.ehGrupo(niveisItens, n)
+                    val nome = (if (grupo) "grupo " else "item ") + rotulosItens[n]
+                    Column(
+                        modifier = Modifier.padding(start = (niveisItens[n] * 16).dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(falaDoItem(rotulosItens[n], i, grupo, ArvoreItens.subtotal(niveisItens, valoresItens, n)))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BotaoSecundario("Editar item ${n + 1}", { editarItem(n) }, modificador = Modifier.weight(1f))
-                            BotaoSecundario("Remover item ${n + 1}", { removerItem(n) }, modificador = Modifier.weight(1f))
+                            BotaoSecundario("Editar $nome", { editarItem(n) }, modificador = Modifier.weight(1f))
+                            BotaoSecundario("Remover $nome", { removerItem(n) }, modificador = Modifier.weight(1f))
                         }
                     }
                 }
-                item { Titulo(if (itemEditando >= 0) "Editar o item ${itemEditando + 1}" else "Novo item") }
+                item {
+                    Titulo(
+                        if (itemEditando >= 0) "Editar o item ${rotulosItens.getOrElse(itemEditando) { "" }}" else "Novo item",
+                    )
+                }
                 item {
                     Campo(
                         "Valor do item (com sinal de menos é desconto)", itemValor, { itemValor = it },
@@ -1382,7 +1403,7 @@ private fun TelaNovo(estado: Estado, acoes: Acoes) {
                 item { Campo("Descrição do item", itemDescricao, { itemDescricao = it }) }
                 item {
                     Botao(
-                        if (itemEditando >= 0) "Salvar alterações do item ${itemEditando + 1}" else "Adicionar item",
+                        if (itemEditando >= 0) "Salvar alterações do item ${rotulosItens.getOrElse(itemEditando) { "" }}" else "Adicionar item",
                         { salvarItem() },
                     )
                 }

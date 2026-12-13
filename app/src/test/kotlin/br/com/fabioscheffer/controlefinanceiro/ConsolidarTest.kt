@@ -46,7 +46,8 @@ class ConsolidarTest {
     }
 
     @Test fun lancamentoSemItensViraUmItemPositivoComADataOriginal() {
-        val itens = Consolidar.itensDe(todos[0])
+        val (itens, entrada) = Consolidar.combinar(emptyList(), true, listOf(todos[0]))
+        assertEquals(false, entrada)
         assertEquals(1, itens.size)
         assertEquals("100,00", itens[0].valor)
         assertEquals("Luz", itens[0].descricao)
@@ -56,9 +57,38 @@ class ConsolidarTest {
 
     @Test fun lancamentoComItensLevaOsItensDele() {
         val com = todos[0].copy(itens = listOf(Item(-60.0, "A", "Um", null), Item(-40.0, "B", null, null)))
-        val itens = Consolidar.itensDe(com)
+        val (itens, _) = Consolidar.combinar(emptyList(), false, listOf(com))
         assertEquals(listOf("60,00", "40,00"), itens.map { it.valor })
         assertEquals("(sem descrição)", itens[1].descricao)
+    }
+
+    @Test fun itensPositivosDeUmaSaidaTambemFuncionam() {
+        // Como estão no banco: itens positivos, total negativo
+        val com = todos[0].copy(itens = listOf(Item(60.0, "A", "Um", null), Item(40.0, "B", "Dois", null)))
+        val (itens, entrada) = Consolidar.combinar(emptyList(), true, listOf(com))
+        assertEquals(false, entrada)
+        assertEquals(listOf("60,00", "40,00"), itens.map { it.valor })
+    }
+
+    @Test fun saidaMaiorQueEntradaViraSaidaEAEntradaAbate() {
+        val saida = todos[0].copy(itens = listOf(Item(60.0, "A", "Um", null), Item(40.0, "B", "Dois", null)))
+        val entrada = l(9, "Água que ela devia", 30.0)
+        val (itens, ehEntrada) = Consolidar.combinar(emptyList(), true, listOf(saida, entrada))
+        assertEquals(false, ehEntrada)
+        assertEquals(listOf("60,00", "40,00", "-30,00"), itens.map { it.valor })
+    }
+
+    @Test fun entradaMaiorQueSaidaViraEntrada() {
+        val (itens, ehEntrada) = Consolidar.combinar(emptyList(), false, listOf(l(1, "Luz", -30.0), l(9, "Venda", 100.0)))
+        assertEquals(true, ehEntrada)
+        assertEquals(listOf("-30,00", "100,00"), itens.map { it.valor })
+    }
+
+    @Test fun itensJaDigitadosMudamDeSinalSeOTipoVirar() {
+        val ja = listOf(EntradaItem("10,00", "", "x"))
+        val (itens, ehEntrada) = Consolidar.combinar(ja, false, listOf(l(9, "Venda", 100.0)))
+        assertEquals(true, ehEntrada)
+        assertEquals(listOf("-10,00", "100,00"), itens.map { it.valor })
     }
 
     @Test fun marcarEImportarEntregaOsLancamentosMarcados() {

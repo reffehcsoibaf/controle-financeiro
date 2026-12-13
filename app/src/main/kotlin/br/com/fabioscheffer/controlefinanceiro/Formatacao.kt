@@ -63,7 +63,7 @@ object Formatacao {
         Regras.categoriasDe(l).takeIf { it.isNotBlank() && it != titulo(l) }
 
     private fun itensTexto(l: Lancamento): String? =
-        l.itens.size.takeIf { it > 0 }?.let { if (it == 1) "1 item" else "$it itens" }
+        l.quantidadeItens.takeIf { it > 0 }?.let { if (it == 1) "1 item" else "$it itens" }
 
     /** O pedaço da frase falada para um campo, ou null se o lançamento não tem esse dado. */
     fun falaDoCampo(l: Lancamento, chave: String): String? = when (chave) {
@@ -135,9 +135,18 @@ object Formatacao {
     /** Uma frase por item: "Item 1: Arroz, Mercado, R$ 5,00". Desconto vem dito por palavra. */
     fun itensDoDetalhe(l: Lancamento): List<String> {
         val valores = Regras.itensOrientados(l)
+        val niveis = l.niveisItens
+        val rotulos = ArvoreItens.rotulos(niveis)
         return l.itens.mapIndexed { i, item ->
-            val valor = if (valores[i] < 0) "desconto de ${reais(abs(valores[i]))}" else reais(valores[i])
-            "Item ${i + 1}: " + listOfNotNull(cheio(item.descricao), cheio(item.categoria), valor).joinToString(", ")
+            if (ArvoreItens.ehGrupo(niveis, i)) {
+                // Grupo: o nome e o subtotal dos itens dentro dele
+                "Grupo ${rotulos[i]}: " + listOfNotNull(
+                    cheio(item.descricao), "subtotal " + reais(ArvoreItens.subtotal(niveis, valores, i)),
+                ).joinToString(", ")
+            } else {
+                val valor = if (valores[i] < 0) "desconto de ${reais(abs(valores[i]))}" else reais(valores[i])
+                "Item ${rotulos[i]}: " + listOfNotNull(cheio(item.descricao), cheio(item.categoria), valor).joinToString(", ")
+            }
         }
     }
 
