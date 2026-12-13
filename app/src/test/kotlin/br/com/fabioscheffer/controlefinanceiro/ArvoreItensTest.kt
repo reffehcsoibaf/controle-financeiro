@@ -25,6 +25,13 @@ class ArvoreItensTest {
     }
 
     @Test
+    fun filhosDiretosMostramUmNivelPorVez() {
+        assertEquals(listOf(0, 5), ArvoreItens.filhosDiretos(niveis, -1))
+        assertEquals(listOf(1, 2, 3), ArvoreItens.filhosDiretos(niveis, 0))
+        assertEquals(listOf(4), ArvoreItens.filhosDiretos(niveis, 3))
+    }
+
+    @Test
     fun numeracaoPorCaminho() {
         assertEquals(listOf("1", "1.1", "1.2", "1.3", "1.3.1", "2"), ArvoreItens.rotulos(niveis))
     }

@@ -37,6 +37,14 @@ object ArvoreItens {
     fun subtotal(niveis: List<Int>, valores: List<Double>, i: Int): Double =
         (i + 1 until fimDoGrupo(niveis, i)).sumOf { if (ehGrupo(niveis, it)) 0.0 else valores[it] }
 
+    /** Posições dos itens logo abaixo do grupo (-1 = raiz), na ordem. */
+    fun filhosDiretos(niveis: List<Int>, grupo: Int): List<Int> {
+        val nivel = if (grupo < 0) 0 else niveis[grupo] + 1
+        val ini = grupo + 1
+        val fim = if (grupo < 0) niveis.size else fimDoGrupo(niveis, grupo)
+        return (ini until fim).filter { niveis[it] == nivel }
+    }
+
     /** Níveis normalizados: o primeiro é 0 e ninguém pula um nível. */
     fun normalizar(niveis: List<Int>): List<Int> {
         var anterior = -1

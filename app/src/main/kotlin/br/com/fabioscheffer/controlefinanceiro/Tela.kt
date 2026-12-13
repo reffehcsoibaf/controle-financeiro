@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -529,7 +530,18 @@ private fun TelaDetalhe(
     aoIrPara: (Long) -> Unit = {},
     aoVerDocumentos: () -> Unit = {},
 ) {
-    BackHandler(onBack = aoVoltar)
+    // Grupos abertos, do primeiro nível para dentro ("0,3" = grupo 0 e, dentro dele, o 3). Vazio = lançamento.
+    var caminhoTexto by rememberSaveable(l.id) { mutableStateOf("") }
+    val caminho = caminhoTexto.split(",").mapNotNull { it.toIntOrNull() }.filter { it in l.itens.indices }
+    BackHandler(onBack = { if (caminho.isEmpty()) aoVoltar() else caminhoTexto = caminho.dropLast(1).joinToString(",") })
+    if (caminho.isNotEmpty()) {
+        TelaItensDoGrupo(
+            l, caminho.last(),
+            aoVoltarNivel = { caminhoTexto = caminho.dropLast(1).joinToString(",") },
+            aoAbrir = { caminhoTexto = (caminho + it).joinToString(",") },
+        )
+        return
+    }
     val area = LocalClipboardManager.current
     var copiado by remember(l.id) { mutableStateOf("") }
     Column(
@@ -584,12 +596,49 @@ private fun TelaDetalhe(
             items(Formatacao.camposDoDetalhe(l, estado.config.campos)) { (rotulo, valor) -> Text("$rotulo: $valor") }
             if (l.itens.isNotEmpty()) {
                 item { Titulo("Itens") }
-                items(Formatacao.itensDoDetalhe(l)) { Text(it) }
+                itensDoNivel(l, -1) { caminhoTexto = (caminho + it).joinToString(",") }
             }
             if (l.pagamentos.isNotEmpty()) {
                 item { Titulo("Pagamentos") }
                 items(Formatacao.pagamentosDoDetalhe(l)) { Text(it) }
             }
+        }
+    }
+}
+
+/** Os itens de um nível: o item comum é texto e o grupo é um botão que abre o que está dentro dele. */
+private fun LazyListScope.itensDoNivel(l: Lancamento, grupo: Int, aoAbrir: (Int) -> Unit) {
+    val niveis = l.niveisItens
+    items(ArvoreItens.filhosDiretos(niveis, grupo)) { n ->
+        val frase = Formatacao.itemDoDetalhe(l, n)
+        if (ArvoreItens.ehGrupo(niveis, n)) {
+            BotaoSecundario("$frase. Abrir grupo", { aoAbrir(n) })
+        } else {
+            Text(frase)
+        }
+    }
+}
+
+/** Itens de dentro de um grupo, em tela própria. O botão Voltar do celular sobe um nível. */
+@Composable
+private fun TelaItensDoGrupo(l: Lancamento, grupo: Int, aoVoltarNivel: () -> Unit, aoAbrir: (Int) -> Unit) {
+    val niveis = l.niveisItens
+    val rotulos = ArvoreItens.rotulos(niveis)
+    val subtotal = ArvoreItens.subtotal(niveis, Regras.itensOrientados(l), grupo)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item { Titulo("Grupo ${rotulos[grupo]}: ${l.itens[grupo].descricao ?: "sem descrição"}", grande = true) }
+            item { Text("Subtotal do grupo: ${Formatacao.reais(subtotal)}") }
+            item { BotaoSecundario("Voltar um nível", aoVoltarNivel) }
+            itensDoNivel(l, grupo, aoAbrir)
         }
     }
 }

@@ -133,11 +133,15 @@ object Formatacao {
     }
 
     /** Uma frase por item: "Item 1: Arroz, Mercado, R$ 5,00". Desconto vem dito por palavra. */
-    fun itensDoDetalhe(l: Lancamento): List<String> {
+    fun itensDoDetalhe(l: Lancamento): List<String> = l.itens.indices.map { itemDoDetalhe(l, it) }
+
+    /** A frase do item na posição i (grupo ou item comum). */
+    fun itemDoDetalhe(l: Lancamento, i: Int): String {
         val valores = Regras.itensOrientados(l)
         val niveis = l.niveisItens
         val rotulos = ArvoreItens.rotulos(niveis)
-        return l.itens.mapIndexed { i, item ->
+        val item = l.itens[i]
+        return run {
             if (ArvoreItens.ehGrupo(niveis, i)) {
                 // Grupo: o nome e o subtotal dos itens dentro dele
                 "Grupo ${rotulos[i]}: " + listOfNotNull(

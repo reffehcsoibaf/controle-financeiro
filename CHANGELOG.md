@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 2026.12.13.1
+- Itens em níveis: na tela de detalhes do lançamento, a seção Itens mostra só o primeiro nível. Cada grupo
+  vira um botão "Abrir grupo", que abre uma tela com o subtotal e os itens de dentro; um subgrupo abre do
+  mesmo jeito. O botão Voltar do celular (e o botão "Voltar um nível") sobe um nível de cada vez.
+  "Copiar detalhes" continua copiando a árvore inteira.
+
 ## 2026.12.13.0
 - Item dentro de item: o app lê, mostra e preserva os grupos de itens criados no site. O grupo aparece como
   "Grupo 2: nome, subtotal ..." e os itens de dentro como "Item 2.1: ...", com recuo na lista do formulário.
