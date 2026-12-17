@@ -38,6 +38,10 @@ class NavegacaoDeColunas:
         self.linha = n
         self._destacada = -1
 
+    def tirar_destaque(self):
+        """Antes de a tabela trocar linhas: o realce seguiria o índice, não a linha."""
+        self._tirar_destaque()
+
     def coluna_atual(self):
         return self._coluna_valida()
 

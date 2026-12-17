@@ -375,7 +375,7 @@ class Configuracoes(wx.Dialog):
     """Cada assunto é uma aba; Ctrl+Tab passa de uma para outra."""
 
     def __init__(self, pai, escolha, fala, falar_quantidade=True,
-                 falar_total=False):
+                 falar_total=False, por_pagina=200):
         super().__init__(pai, title="Configurações", size=(520, 520),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.fala = fala
@@ -418,6 +418,24 @@ class Configuracoes(wx.Dialog):
         corpo_filtros.Add(self.falar_quantidade, 0, wx.ALL, 8)
         corpo_filtros.Add(self.falar_total, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         pagina_filtros.SetSizer(corpo_filtros)
+
+        pagina_lista = wx.Panel(abas)
+        abas.AddPage(pagina_lista, "Páginas")
+        # O rótulo nasce antes do campo: é a ordem que o leitor de tela segue
+        rotulo = wx.StaticText(
+            pagina_lista, label="Lançamentos por página (0 mostra todos)")
+        self.por_pagina = wx.SpinCtrl(pagina_lista, min=0, max=100000,
+                                      initial=por_pagina,
+                                      name="Lançamentos por página")
+        corpo_lista = wx.BoxSizer(wx.VERTICAL)
+        corpo_lista.Add(rotulo, 0, wx.LEFT | wx.TOP, 8)
+        corpo_lista.Add(self.por_pagina, 0, wx.ALL, 8)
+        corpo_lista.Add(wx.StaticText(
+            pagina_lista, label="Ctrl+Page Down e Ctrl+Page Up trocam de "
+            "página. Ctrl+G vai a uma página. Os totais somam todos os "
+            "lançamentos filtrados, não só os da página."), 0,
+            wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        pagina_lista.SetSizer(corpo_lista)
 
         botoes = wx.BoxSizer(wx.HORIZONTAL)
         salvar = wx.Button(self, wx.ID_OK, "Salvar")

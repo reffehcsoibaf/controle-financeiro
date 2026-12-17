@@ -58,6 +58,29 @@ def ler_situacao():
     return situacao if situacao in ("pendente", "pago") else ""
 
 
+POR_PAGINA_PADRAO = 200
+POR_PAGINA_MAXIMO = 100000
+
+
+def ler_por_pagina():
+    """Lançamentos por página; 0 mostra todos de uma vez."""
+    valor = _ler().get("por_pagina")
+    if type(valor) is not int or valor < 0:
+        return POR_PAGINA_PADRAO
+    return min(valor, POR_PAGINA_MAXIMO)
+
+
+def salvar_por_pagina(valor):
+    _gravar("por_pagina", max(0, min(int(valor), POR_PAGINA_MAXIMO)))
+
+
+def ler_pagina():
+    """A página em que a pessoa estava (a primeira é 0)."""
+    posicao = _ler().get("posicao_tabela")
+    valor = posicao.get("pagina") if isinstance(posicao, dict) else None
+    return valor if type(valor) is int and valor >= 0 else 0
+
+
 def ler_posicao():
     """(id do lançamento, linha, coluna). A linha serve quando o lançamento
     não aparece mais na tabela."""
@@ -74,11 +97,11 @@ def ler_posicao():
             inteiro("linha"), inteiro("coluna"))
 
 
-def salvar_tela(tipo, situacao, lancamento, linha, coluna):
+def salvar_tela(tipo, situacao, lancamento, linha, coluna, pagina=0):
     """Numa gravação só, porque acontece ao fechar o programa."""
     dados = _ler()
     dados.update(tipo_tabela=tipo, situacao_tabela=situacao, posicao_tabela=dict(
-        lancamento=lancamento, linha=linha, coluna=coluna))
+        lancamento=lancamento, linha=linha, coluna=coluna, pagina=pagina))
     _escrever(dados)
 
 

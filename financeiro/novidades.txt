@@ -1,3 +1,12 @@
+# Versão 2026.12.17.0
+Lista principal por páginas e bem mais rápida com muitos lançamentos.
+
+Páginas:
+A tabela mostra 200 lançamentos por vez. Em Configurações, aba Páginas, você muda a quantidade; 0 mostra todos. Ctrl+Page Down e Ctrl+Page Up trocam de página, Ctrl+Home e Ctrl+End vão à primeira e à última, e Ctrl+G pede o número da página. O programa fala, por exemplo, "Página 2 de 53, lançamentos 201 a 400 de 10.485". O resumo e os totais somam todos os lançamentos filtrados, e a exportação leva todos. Ao reabrir, volta à mesma página e linha.
+
+Velocidade:
+Abrir o programa e marcar um lançamento como pago ficaram de 5 a 15 vezes mais rápidos com mais de 10 mil lançamentos.
+
 # Versão 2026.12.13.1
 Itens em níveis: a janela de itens de um lançamento mostra só o primeiro nível.
 

@@ -47,6 +47,8 @@ Setas para os lados mudam de coluna e falam o título e o conteúdo.
 
 Nas outras colunas, setas para cima e para baixo falam só o conteúdo da célula. Page Up e Page Down andam 10 linhas. Home e End vão à primeira e à última.
 
+Páginas: a tabela mostra até 200 lançamentos por vez (o número muda em Configurações, aba Páginas; 0 mostra todos). Ctrl+Page Down vai à próxima página e Ctrl+Page Up à anterior. Ctrl+Home e Ctrl+End vão à primeira e à última, e Ctrl+G abre uma janela para digitar o número da página. Esses comandos também estão em Menu, Lançamentos. Ao trocar de página, o programa fala, por exemplo, "Página 2 de 53, lançamentos 201 a 400 de 10.485" e deixa o foco na primeira linha. O resumo e o total somam todos os lançamentos filtrados, não só os da página. Mudar um filtro ou a Ordem volta à primeira página. Exportar para Excel leva todos os filtrados, e a busca procura em todas as páginas.
+
 Barra de espaço marca ou desmarca como pago. Enter abre: lançamento com itens abre a tabela de itens; sem itens, abre os detalhes. Delete exclui, depois de confirmar.
 
 Essas teclas agem na linha que você acabou de ouvir. Os comandos de tabela do leitor de tela, como Ctrl+Alt com setas, andam sem mudar a linha atual; por isso, depois de usá-los, confira na fala qual lançamento foi marcado.
@@ -208,6 +210,8 @@ Sem envio de documentos, os já guardados continuam na lista e podem ser abertos
 Ctrl+vírgula abre as configurações. Ctrl+Tab muda de aba.
 
 Colunas da tabela: marque com a barra de espaço as colunas que quer ver e mude a ordem com Alt e setas para cima e para baixo, ou com os botões. Situação fica sempre em primeiro, porque tem a caixa de pago.
+
+Páginas: defina quantos lançamentos a tabela mostra por página. Com milhares de lançamentos, uma página menor deixa o programa mais rápido.
 
 Filtros: escolha se o programa fala a quantidade de lançamentos e o total em valores ao aplicar um filtro. Os dois continuam na barra de status, que o leitor de tela consegue ler, e no resumo.
 

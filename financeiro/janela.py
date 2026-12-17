@@ -44,6 +44,10 @@ def seguro(funcao):
     return envolvida
 
 
+def _milhar(n):
+    return "{:,}".format(n).replace(",", ".")
+
+
 def texto_resumo(r):
     return "%d lançamento%s. Entradas %s. Saídas %s. Saldo %s. Pendente %s." % (
         r.quantidade, "" if r.quantidade == 1 else "s",
@@ -62,6 +66,12 @@ class Janela(wx.Frame):
                                       tipo=preferencias.ler_tipo(),
                                       status=preferencias.ler_situacao())
         self.todos, self.visiveis, self._linhas = [], [], None
+        # `filtrados` é tudo o que passa nos filtros; `visiveis`, só a página
+        self.filtrados = []
+        self.por_pagina = preferencias.ler_por_pagina()
+        self.pagina = preferencias.ler_pagina()
+        self._foco_pedido = None
+        self._pagos = []
         self._sincronizando = False
         self._sincronizar_de_novo = False
         self._avisou_relogio = False
@@ -109,6 +119,11 @@ class Janela(wx.Frame):
         self._item(lanc, "Filtrar\tCtrl+F", self._abrir_filtrar)
         self._item(lanc, "Limpar filtros\tCtrl+L", self._limpar_filtros)
         self._item(lanc, "Ver resumo\tCtrl+T", self._ver_resumo)
+        self._item(lanc, "Próxima página\tCtrl+PgDn", self._proxima_pagina)
+        self._item(lanc, "Página anterior\tCtrl+PgUp", self._pagina_anterior)
+        self._item(lanc, "Primeira página\tCtrl+Home", self._primeira_pagina)
+        self._item(lanc, "Última página\tCtrl+End", self._ultima_pagina)
+        self._item(lanc, "Ir para a página...\tCtrl+G", self._ir_para_pagina)
         principal.AppendSubMenu(lanc, "Lançamentos")
         sinc = wx.Menu()
         self._item(sinc, "Sincronizar agora\tF5", self._sincronizar_agora)
@@ -233,7 +248,8 @@ class Janela(wx.Frame):
     @seguro
     def _configuracoes(self, _evt):
         dlg = dialogos.Configuracoes(self, preferencias.ler_colunas(), self.fala,
-                                     self.falar_quantidade, self.falar_total)
+                                     self.falar_quantidade, self.falar_total,
+                                     self.por_pagina)
         if dlg.ShowModal() == wx.ID_OK:
             preferencias.salvar_colunas(dlg.escolha)
             self.falar_quantidade = dlg.falar_quantidade.GetValue()
@@ -241,6 +257,7 @@ class Janela(wx.Frame):
             self.falar_total = dlg.falar_total.GetValue()
             preferencias.salvar_falar_total(self.falar_total)
             self._trocar_colunas(colunas.visiveis(dlg.escolha))
+            self._trocar_por_pagina(dlg.por_pagina.GetValue())
             self.avisar("Configurações salvas.", True)
         dlg.Destroy()
         self.lista.SetFocus()
@@ -253,7 +270,7 @@ class Janela(wx.Frame):
         self.colunas = novas
         self._criar_colunas()
         self._preenchendo = False
-        self._linhas = None
+        self._linhas, self._pagos = None, []
         self._ids_desenhados = ()
         self.aplicar_filtros()
         self._restaurar_foco(escolhido)
@@ -287,45 +304,206 @@ class Janela(wx.Frame):
         self.todos = self.banco.lancamentos()
         self.aplicar_filtros()
 
-    def aplicar_filtros(self):
-        self.visiveis = regras.filtrar(self.todos, self.filtros)
-        resumo = texto_resumo(regras.resumir(self.visiveis))
-        # Os filtros da janela não aparecem na tela inicial: sem isto, lançamentos
-        # poderiam parecer sumidos
-        if regras.tem_filtro_da_janela(self.filtros):
-            resumo = "Com filtros. " + resumo
+    def aplicar_filtros(self, foco=None):
+        """`foco` é a linha onde a pessoa cai quando a página troca."""
+        self._recortar_pagina()
+        resumo = self._texto_do_resumo()
         self.resumo.SetLabel(resumo)
         linhas = [colunas.linha(l, self.colunas) for l in self.visiveis]
-        if linhas != self._linhas:
+        self._foco_pedido = foco
+        if linhas != self._linhas or foco is not None:
             self._redesenhar(linhas)
         else:
             self._ids_desenhados = [l["id"] for l in self.visiveis]
         return resumo
 
+    def _texto_do_resumo(self):
+        resumo = texto_resumo(regras.resumir(self.filtrados))
+        if self._paginas() > 1:
+            resumo = "%s %s" % (self._texto_da_pagina(), resumo)
+        # Os filtros da janela não aparecem na tela inicial: sem isto, lançamentos
+        # poderiam parecer sumidos
+        if regras.tem_filtro_da_janela(self.filtros):
+            resumo = "Com filtros. " + resumo
+        return resumo
+
+    # ---- páginas ----
+    def _paginas(self):
+        if not self.por_pagina:
+            return 1
+        return max(1, -(-len(self.filtrados) // self.por_pagina))
+
+    def _fatia(self, filtrados):
+        """O pedaço de `filtrados` que cabe na página atual."""
+        if not self.por_pagina:
+            return filtrados
+        ini = self.pagina * self.por_pagina
+        return filtrados[ini:ini + self.por_pagina]
+
+    def _recortar_pagina(self):
+        """Filtra, ajusta a página (que pode ter ficado além do fim) e recorta."""
+        self.filtrados = regras.filtrar(self.todos, self.filtros)
+        self.pagina = min(max(self.pagina, 0), self._paginas() - 1)
+        self.visiveis = self._fatia(self.filtrados)
+
+    def _texto_da_pagina(self):
+        total = len(self.filtrados)
+        if not self.por_pagina or not total:
+            return ""
+        ini = self.pagina * self.por_pagina
+        return "Página %d de %d, lançamentos %s a %s de %s." % (
+            self.pagina + 1, self._paginas(), _milhar(ini + 1),
+            _milhar(ini + len(self.visiveis)), _milhar(total))
+
+    def _ir_pagina(self, numero):
+        """`numero` começa em 0. Cai na primeira linha da página nova."""
+        numero = min(max(numero, 0), self._paginas() - 1)
+        if numero == self.pagina:
+            return False
+        self.pagina = numero
+        self.aplicar_filtros(foco=0)
+        self.avisar(self._texto_da_pagina(), True)
+        return True
+
+    def _so_uma_pagina(self):
+        if self._paginas() > 1:
+            return False
+        self.avisar("Há só uma página.", True)
+        return True
+
+    def _mover_pagina(self, novo, limite_texto):
+        if self._so_uma_pagina():
+            return
+        if not self._ir_pagina(novo):
+            self.avisar("Já está na %s página." % limite_texto, True)
+
+    @seguro
+    def _proxima_pagina(self, _evt):
+        self._mover_pagina(self.pagina + 1, "última")
+
+    @seguro
+    def _pagina_anterior(self, _evt):
+        self._mover_pagina(self.pagina - 1, "primeira")
+
+    @seguro
+    def _primeira_pagina(self, _evt):
+        self._mover_pagina(0, "primeira")
+
+    @seguro
+    def _ultima_pagina(self, _evt):
+        self._mover_pagina(self._paginas() - 1, "última")
+
+    @seguro
+    def _ir_para_pagina(self, _evt):
+        if self._so_uma_pagina():
+            return
+        with wx.TextEntryDialog(
+                self, "Página de 1 a %d:" % self._paginas(), "Ir para a página",
+                str(self.pagina + 1)) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                self.lista.SetFocus()
+                return
+            texto = dlg.GetValue().strip()
+        self.lista.SetFocus()
+        if not texto.isdigit() or not 1 <= int(texto) <= self._paginas():
+            self.avisar("Página inválida. Digite de 1 a %d." % self._paginas(),
+                        True)
+            return
+        if not self._ir_pagina(int(texto) - 1):
+            self.avisar(self._texto_da_pagina(), True)
+
+    def _trocar_por_pagina(self, valor):
+        if valor == self.por_pagina:
+            return
+        escolhido = self._linha_em_foco_id
+        self.por_pagina = valor
+        preferencias.salvar_por_pagina(valor)
+        self.pagina = 0
+        achou = self._pagina_do_lancamento(escolhido)
+        self.aplicar_filtros(foco=None if achou else 0)
+
+    def _pagina_do_lancamento(self, lancamento_id):
+        """Põe `pagina` na que tem o lançamento; False se ele não está filtrado."""
+        if lancamento_id is None:
+            return False
+        for n, l in enumerate(regras.filtrar(self.todos, self.filtros)):
+            if l["id"] == lancamento_id:
+                self.pagina = n // self.por_pagina if self.por_pagina else 0
+                return True
+        return False
+
+    # Acima disto, trocar só o trecho que mudou não compensa: redesenha tudo.
+    LIMITE_TROCA_PARCIAL = 400
+
     def _redesenhar(self, linhas):
+        """Só mexe no que mudou: com milhares de lançamentos, apagar e inserir
+        tudo leva mais de um segundo (e o leitor de tela anuncia cada troca)."""
         escolhido = self._linha_em_foco_id
         posicao = self.navegacao.atual()
+        if self._foco_pedido is not None:
+            escolhido, posicao = None, self._foco_pedido
+        pagos = [l["pago"] for l in self.visiveis]
         self._preenchendo = True
         self.lista.Freeze()
         try:
-            self.lista.DeleteAllItems()
+            self.navegacao.tirar_destaque()
             contraste = icones.alto_contraste()
-            for n, (l, textos) in enumerate(zip(self.visiveis, linhas)):
-                entrada = regras.eh_entrada(l)
-                imagens = [self.indices.get(colunas.imagem(c, l), -1)
-                           for c in self.colunas]
-                self.lista.InsertItem(n, textos[0], imagens[0])
-                for col, texto in enumerate(textos[1:], 1):
-                    self.lista.SetItem(n, col, texto, imagens[col])
-                self.lista.CheckItem(n, l["pago"])
-                if not contraste:
-                    self.lista.SetItemTextColour(
-                        n, icones.COR_ENTRADA if entrada else icones.COR_SAIDA)
+            if self._linhas is None or not self.lista.GetItemCount():
+                self._desenhar_tudo(linhas, contraste)
+            else:
+                self._trocar_trecho(self._linhas, self._pagos, linhas, pagos,
+                                    contraste)
         finally:
             self.lista.Thaw()
             self._preenchendo = False
-        self._linhas = linhas
+        self._linhas, self._pagos = linhas, pagos
         self._restaurar_foco(escolhido, posicao)
+
+    def _desenhar_tudo(self, linhas, contraste):
+        self.lista.DeleteAllItems()
+        for n, textos in enumerate(linhas):
+            self._escrever_linha(n, textos, contraste, novo=True)
+
+    def _escrever_linha(self, n, textos, contraste, novo=False):
+        l = self.visiveis[n]
+        imagens = [self.indices.get(colunas.imagem(c, l), -1)
+                   for c in self.colunas]
+        if novo:
+            self.lista.InsertItem(n, textos[0], imagens[0])
+        else:
+            self.lista.SetItem(n, 0, textos[0], imagens[0])
+        for col, texto in enumerate(textos[1:], 1):
+            self.lista.SetItem(n, col, texto, imagens[col])
+        self.lista.CheckItem(n, l["pago"])
+        if not contraste:
+            self.lista.SetItemTextColour(
+                n, icones.COR_ENTRADA if regras.eh_entrada(l) else icones.COR_SAIDA)
+
+    def _trocar_trecho(self, antigas, pagos_a, novas, pagos_n, contraste):
+        """Início e fim iguais ficam como estão; o trecho do meio é atualizado
+        linha a linha (mesmo tamanho) ou apagado e inserido de novo."""
+        def igual(i, j):
+            return antigas[i] == novas[j] and pagos_a[i] == pagos_n[j]
+        total_a, total_n = len(antigas), len(novas)
+        menor = min(total_a, total_n)
+        ini = 0
+        while ini < menor and igual(ini, ini):
+            ini += 1
+        fim = 0
+        while fim < menor - ini and igual(total_a - 1 - fim, total_n - 1 - fim):
+            fim += 1
+        meio_a, meio_n = total_a - ini - fim, total_n - ini - fim
+        if meio_a == meio_n:
+            for i in range(ini, ini + meio_n):
+                if not igual(i, i):
+                    self._escrever_linha(i, novas[i], contraste)
+        elif meio_a + meio_n > self.LIMITE_TROCA_PARCIAL:
+            self._desenhar_tudo(novas, contraste)
+        else:
+            for _ in range(meio_a):
+                self.lista.DeleteItem(ini)
+            for n in range(ini, ini + meio_n):
+                self._escrever_linha(n, novas[n], contraste, novo=True)
 
     @property
     def _linha_em_foco_id(self):
@@ -355,18 +533,19 @@ class Janela(wx.Frame):
     def _ao_filtro(self, _evt):
         self.filtros.tipo = TIPOS[self.cx_tipo.GetSelection()][0]
         self.filtros.status = SITUACOES[self.cx_situacao.GetSelection()][0]
+        self.pagina = 0
         self.aplicar_filtros()
         self._avisar_quantidade(interromper=False)
 
     def _qtd_texto(self):
-        n = len(self.visiveis)
+        n = len(self.filtrados)
         return "%d lançamento%s." % (n, "" if n == 1 else "s")
 
     def _avisar_quantidade(self, prefixo="", interromper=True):
         """A barra de status sempre mostra quantidade e total; a fala é opcional."""
         quantidade = self._qtd_texto()
         total = "Total %s." % regras.fmt_valor(
-            regras.resumir(self.visiveis).total)
+            regras.resumir(self.filtrados).total)
         self.SetStatusText("%s%s %s" % (prefixo, quantidade, total))
         partes = [prefixo.strip()] if prefixo else []
         if self.falar_quantidade:
@@ -380,6 +559,7 @@ class Janela(wx.Frame):
         """A ordem não esconde nada: fica guardada e não conta como filtro."""
         self.filtros.ordem = ORDENS[self.cx_ordem.GetSelection()][0]
         preferencias.salvar_ordem(self.filtros.ordem)
+        self.pagina = 0
         self.aplicar_filtros()
 
     @seguro
@@ -388,6 +568,7 @@ class Janela(wx.Frame):
         aplicou = dlg.ShowModal() == wx.ID_OK
         dlg.Destroy()
         if aplicou:
+            self.pagina = 0
             self.aplicar_filtros()
             self.lista.SetFocus()
             self._avisar_quantidade()
@@ -397,6 +578,7 @@ class Janela(wx.Frame):
         self.filtros = regras.Filtros(ordem=self.filtros.ordem, banco=banco)
         self.cx_tipo.SetSelection(0)
         self.cx_situacao.SetSelection(0)
+        self.pagina = 0
         self.aplicar_filtros()
 
     @seguro
@@ -426,6 +608,10 @@ class Janela(wx.Frame):
         if lancamento_id in self._ids_desenhados:
             self._restaurar_foco(lancamento_id)
             return True
+        if self._pagina_do_lancamento(lancamento_id):     # está em outra página
+            self.aplicar_filtros()
+            self._restaurar_foco(lancamento_id)
+            return lancamento_id in self._ids_desenhados
         return False
 
     @seguro
@@ -681,7 +867,7 @@ class Janela(wx.Frame):
 
     @seguro
     def _exportar(self, _evt):
-        if not self.visiveis:
+        if not self.filtrados:
             self.avisar("Não há dados para exportar.", True)
             return
         nome = "controle_financeiro_%s.xlsx" % datetime.datetime.now().strftime(
@@ -692,8 +878,8 @@ class Janela(wx.Frame):
             if dlg.ShowModal() != wx.ID_OK:
                 return
             caminho = dlg.GetPath()
-        planilha.exportar(self.visiveis, caminho)
-        self.avisar("Planilha exportada com %d lançamentos." % len(self.visiveis), True)
+        planilha.exportar(self.filtrados, caminho)
+        self.avisar("Planilha exportada com %d lançamentos." % len(self.filtrados), True)
 
     @seguro
     def _importar_excel(self, _evt):
@@ -861,13 +1047,14 @@ class Janela(wx.Frame):
         self.avisar("%s: %s, %s." % (
             "Pago" if pago else "Pendente", regras.descricao_de(l),
             regras.fmt_valor(l["valor"])), True)
-        ids = [x["id"] for x in regras.filtrar(self.todos, self.filtros)]
+        ids = [x["id"] for x in self._fatia(regras.filtrar(self.todos, self.filtros))]
         if ids == self._ids_desenhados:
             for col, c in enumerate(self.colunas):
                 if c.chave == "situacao":
                     self.lista.SetItem(n, col, c.valor(l))
             self._linhas[n] = colunas.linha(l, self.colunas)
-            self.resumo.SetLabel(texto_resumo(regras.resumir(self.visiveis)))
+            self._pagos[n] = pago
+            self.resumo.SetLabel(self._texto_do_resumo())
         else:
             self.aplicar_filtros()
         self._sincronizar(manual=False)
@@ -1135,7 +1322,7 @@ class Janela(wx.Frame):
         if trocas:
             # O id temporário mudou: a cópia em memória precisa acompanhar
             self.todos = self.banco.lancamentos()
-            self.visiveis = regras.filtrar(self.todos, self.filtros)
+            self._recortar_pagina()
         if self._sincronizar_de_novo:
             self._sincronizar_de_novo = False
             wx.CallAfter(self._sincronizar, manual)
@@ -1312,7 +1499,8 @@ class Janela(wx.Frame):
             preferencias.salvar_tela(self.filtros.tipo, self.filtros.status,
                                      self._linha_em_foco_id,
                                      max(self.navegacao.atual(), 0),
-                                     self.navegacao.coluna_atual())
+                                     self.navegacao.coluna_atual(),
+                                     self.pagina)
         except OSError as e:     # não pode impedir o programa de fechar
             log.warning("posição não guardada: %r", e)
         evt.Skip()
